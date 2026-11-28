@@ -1,0 +1,17 @@
+%% args
+redact
+--no-env
+
+%% stdin
+            try {
+            } catch (error) {
+              if (x) throw error
+            }
+next
+
+%% stdout
+            try {
+            } catch (error) {
+              if (x) throw error
+            }
+next

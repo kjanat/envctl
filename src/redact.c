@@ -2167,6 +2167,8 @@ int scan_text_line(const char *in, size_t inlen, const char *eol, size_t eollen,
 		json_reset(st);
 		if (close < inlen)
 			scan_segments(in + close, inlen - close, out, outcap, &len, st, 1);
+		if (json_line_buffered(st, eol, eollen, out, outcap, &len))
+			goto emit;
 		goto done;
 	}
 
