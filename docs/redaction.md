@@ -166,7 +166,9 @@ carrying a key name, or on every line under `--paranoid`.
 
 An assignment parses with or without spaces around its separator, so
 `.aws/credentials` and other INI files that write `key = value` are covered, and
-the key stays attached to its value either way.
+the key stays attached to its value either way. Search output such as
+`config.toml:58:API_KEY = "..."` or `config.toml-58-API_KEY = "..."` keeps its
+key too.
 
 `--no-env` skips the env file entirely. `--env` uses the process environment's
 values as the literal mask set. Filter mode always redacts, so agent detection

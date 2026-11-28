@@ -870,6 +870,7 @@ const char *value_body(const char *raw, size_t *len) {
 static int is_text_delim(unsigned char c);
 static int is_keychar(unsigned char c);
 static char *key_run(const char *s, size_t n);
+static char *tail_key_run(const char *s, size_t n);
 static int should_mask_body(const char *key, const char *b, size_t bn, int deep);
 
 static size_t assign_split(const char *b, size_t bn, char **key) {
@@ -879,10 +880,7 @@ static size_t assign_split(const char *b, size_t bn, char **key) {
 		eq++;
 	if (eq == bn || eq + 1 == bn)
 		return 0;
-	size_t ks = eq;
-	while (ks > 0 && (isalnum((unsigned char)b[ks - 1]) || b[ks - 1] == '_'))
-		ks--;
-	*key = key_run(b + ks, eq - ks);
+	*key = tail_key_run(b, eq);
 	return *key ? eq + 1 : 0;
 }
 
@@ -1351,6 +1349,18 @@ static char *key_run(const char *s, size_t n) {
 	return k;
 }
 
+static char *tail_key_run(const char *s, size_t n) {
+	size_t ks = n;
+	while (ks > 0 && (isalnum((unsigned char)s[ks - 1]) || s[ks - 1] == '_'))
+		ks--;
+	return key_run(s + ks, n - ks);
+}
+
+static char *pending_key(const char *s, size_t n) {
+	char *k = key_run(s, n);
+	return k ? k : tail_key_run(s, n);
+}
+
 /* Whitespace then a lone '=', the separator mask_assignment already accepts. */
 static int spaced_eq_follows(const char *in, size_t inlen, size_t from) {
 	size_t i = from;
@@ -1584,8 +1594,9 @@ static void mask_tokens(const char *in, size_t inlen, char **out, size_t *outcap
 		size_t ms = key ? eq + 1 : s;
 		const char *kn = key ? key : pend;
 		int bare = key && te == ms;
+		int separator = !key && pend && te - s == 1 && in[s] == '=';
 
-		int keyed = kn && te > ms;
+		int keyed = kn && te > ms && !separator;
 		int hit = keyed && keyed_mask(kn, in + ms, te - ms);
 		/* A parsed assignment whose value is a placeholder word stays plain
 		 * prose: without this, PASSWORD=changeme re-enters the shape
@@ -1631,12 +1642,12 @@ static void mask_tokens(const char *in, size_t inlen, char **out, size_t *outcap
 			next_pend = key;
 			key = NULL;
 		} else if (!hit && !key && e == te + 1 && in[te] == ':') {
-			next_pend = key_run(in + s, te - s);
+			next_pend = pending_key(in + s, te - s);
 		} else if (!hit && !key && spaced_eq_follows(in, inlen, e)) {
 			/* KEY = VALUE splits into three tokens, so the key has to outlive
 			 * the separator to reach the value it belongs to. */
-			next_pend = key_run(in + s, te - s);
-		} else if (!hit && te - s == 1 && in[s] == '=' && pend) {
+			next_pend = pending_key(in + s, te - s);
+		} else if (!hit && separator) {
 			next_pend = pend;
 			pend = NULL;
 		}
