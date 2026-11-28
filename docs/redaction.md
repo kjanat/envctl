@@ -112,6 +112,12 @@ JWT compact form needs its first two dotted segments to open with `ey`, the
 base64url of a JSON object. Three dotted segments is also what an identifier
 chain looks like, so a CI expression such as `steps.publish.outputs` survives.
 
+A GitHub Actions expression that only references contexts, such as `${{
+secrets.GITHUB_TOKEN }}`, `${{ github.token }}`, or `${{ secrets.APP_TOKEN ||
+github.token }}`, stays visible under any key. An expression holding a quoted
+literal, or followed by more text in the same value, is judged like any other
+value.
+
 Trivial values keep a value visible even under a strong secret name:
 `true`/`false`, `yes`/`no`, `on`/`off`, `read`/`write` (`id-token: write` is a
 permissions scope), `none`, `null`, `changeme`, log levels, `localhost`, and
@@ -147,6 +153,12 @@ A quoted or PEM value spanning several lines is one logical assignment. Masked,
 it prints as a single token line and its continuation lines are never printed.
 Unmasked, `get` prints the whole value and `list --values` prints the first
 line.
+
+In filter mode, YAML anchors and tags (`&name`, `!!str`) before a value stay
+visible and the value after them is judged. A YAML block scalar (`key: |`,
+`key: >-`) or a key whose value starts on the next line is judged line by line
+under that key until the indentation returns. The first masked line prints as
+one token, and the rest of that value is dropped.
 
 ## Filter mode
 

@@ -26,6 +26,10 @@ typedef struct {
 	char quote_ch;
 	size_t quote_n;
 	int quote_backslash;
+	char *yaml_key;
+	size_t yaml_indent;
+	int yaml_block;
+	int yaml_masked;
 	char *json_buf;
 	size_t json_len;
 	size_t json_cap;

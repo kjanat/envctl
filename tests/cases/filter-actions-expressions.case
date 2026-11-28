@@ -1,0 +1,41 @@
+%% args
+redact
+--no-env
+
+%% stdin
+token: ${{ secrets.GITHUB_TOKEN }}
+GITHUB_TOKEN: ${{ github.token }}
+password: "${{ secrets.DB_PASSWORD }}"
+token: ${{secrets.NPM_TOKEN}}
+token: ${{ secrets.APP_TOKEN || github.token }}
+token: ${{ steps.app-token.outputs.token }}
+env: { TOKEN: ${{ secrets.X }} }
+run: echo ${{ secrets.GITHUB_TOKEN }}
+run: TOKEN=${{ secrets.NPM_TOKEN }} npm publish
+run: PASSWORD=${{ secrets.DB_PASSWORD }} ./migrate
+url: https://api.example.com/v1?token=${{ secrets.API_TOKEN }}
+run: curl https://deploy:s3cr3tPass99xyz@api.example.com/v1?token=${{ secrets.API_TOKEN }}
+- run: curl https://deploy:s3cr3tPass99xyz@api.example.com/v1?token=${{ secrets.API_TOKEN }}
+run: TOKEN=${{ secrets.X }}Xk7pQ2mZ9vLr4TbWc8NyH3sDf6GjA1eU npm publish
+token: ${{ 'Xk7pQ2mZ9vLr4TbWc8NyH3sDf6GjA1eU' }}
+password: ${{ format('{0}', 's3cr3tPass99xyz') }}
+token: ${{ secrets.X }}Xk7pQ2mZ9vLr4TbWc8NyH3sDf6GjA1eU
+
+%% stdout
+token: ${{ secrets.GITHUB_TOKEN }}
+GITHUB_TOKEN: ${{ github.token }}
+password: "${{ secrets.DB_PASSWORD }}"
+token: ${{secrets.NPM_TOKEN}}
+token: ${{ secrets.APP_TOKEN || github.token }}
+token: ${{ steps.app-token.outputs.token }}
+env: { TOKEN: ${{ secrets.X }} }
+run: echo ${{ secrets.GITHUB_TOKEN }}
+run: TOKEN=${{ secrets.NPM_TOKEN }} npm publish
+run: PASSWORD=${{ secrets.DB_PASSWORD }} ./migrate
+url: https://api.example.com/v1?token=${{ secrets.API_TOKEN }}
+run: <redacted:credentials>
+- run: curl <redacted:credentials>{{ secrets.API_TOKEN }}
+run: <redacted>
+token: <redacted>
+password: <redacted>
+token: <redacted>
