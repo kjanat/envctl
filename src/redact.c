@@ -1576,7 +1576,15 @@ static void mask_tokens(const char *in, size_t inlen, char **out, size_t *outcap
 				const char *cl = p + 1 < inlen ? memchr(in + p + 1, qc, inlen - p - 1) : NULL;
 				if (cl) {
 					size_t is = p + 1, ie = (size_t)(cl - in);
-					if (ie > is && keyed_mask(pend, in + is, ie - is)) {
+					if (ie == is) {
+						buf_put(out, outcap, len, in + p, 2);
+						p = ie + 1;
+						free(pend);
+						pend = NULL;
+						scheme = 0;
+						continue;
+					}
+					if (keyed_mask(pend, in + is, ie - is)) {
 						const char *tok = redact_token_n(in + is, ie - is);
 						buf_put(out, outcap, len, &qc, 1);
 						buf_put(out, outcap, len, tok, strlen(tok));
