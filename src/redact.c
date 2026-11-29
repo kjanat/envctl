@@ -1573,6 +1573,28 @@ static int mask_json_pair(const char *in, size_t inlen, size_t *p, char **out, s
 	return 1;
 }
 
+static size_t shell_word_end_after_closing_quote(const char *in, size_t n, size_t i) {
+	if (i >= n)
+		return i;
+	unsigned char first = (unsigned char)in[i];
+	if (first != '"' && first != '\'' && (is_text_delim(first) || strchr(".:!?", first)))
+		return i;
+	while (i < n) {
+		unsigned char c = (unsigned char)in[i];
+		if (c == '"' || c == '\'') {
+			const char *cl = i + 1 < n ? memchr(in + i + 1, c, n - i - 1) : NULL;
+			if (!cl)
+				break;
+			i = (size_t)(cl - in) + 1;
+		} else if (isspace(c) || strchr(",;|&)]}<>`", c)) {
+			break;
+		} else {
+			i++;
+		}
+	}
+	return i;
+}
+
 static void mask_tokens(const char *in, size_t inlen, char **out, size_t *outcap, size_t *len,
                         ScanState *st) {
 	size_t p = 0;
@@ -1592,6 +1614,21 @@ static void mask_tokens(const char *in, size_t inlen, char **out, size_t *outcap
 				const char *cl = p + 1 < inlen ? memchr(in + p + 1, qc, inlen - p - 1) : NULL;
 				if (cl) {
 					size_t is = p + 1, ie = (size_t)(cl - in);
+					size_t we = shell_word_end_after_closing_quote(in, inlen, ie + 1);
+					if (we > ie + 1) {
+						size_t wn = we - p;
+						if (keyed_mask(pend, in + p, wn)) {
+							const char *tok = redact_token_n(in + p, wn);
+							buf_put(out, outcap, len, tok, strlen(tok));
+						} else {
+							buf_put(out, outcap, len, in + p, wn);
+						}
+						p = we;
+						free(pend);
+						pend = NULL;
+						scheme = 0;
+						continue;
+					}
 					if (ie == is) {
 						buf_put(out, outcap, len, in + p, 2);
 						p = ie + 1;
