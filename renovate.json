@@ -2,5 +2,14 @@
 	"$schema": "https://docs.renovatebot.com/renovate-schema.json",
 	"extends": [
 		"config:recommended"
+	],
+	"packageRules": [
+		{
+			"matchDatasources": ["docker"],
+			"matchPackageNames": ["gcr.io/oss-fuzz-base/base-builder"],
+			"schedule": ["* 0-3 1 * *"],
+			"automerge": true,
+			"platformAutomerge": false
+		}
 	]
 }
