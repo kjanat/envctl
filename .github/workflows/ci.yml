@@ -8,7 +8,7 @@ jobs:
     name: ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
-    strategy: { matrix: { os: [ubuntu-26.04, macos-15, windows-2025-vs2026] }, fail-fast: false }
+    strategy: { matrix: { os: [ubuntu-26.04, macos-26, windows-2025-vs2026] }, fail-fast: false }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: kjanat/runner@b32ea932a1813ae0be44e755c16df9f9f5ca86a4 # v0.28.0
@@ -19,6 +19,13 @@ jobs:
         run: brew untap aws/tap && brew install fish bash
       - run: run test
         env: { COMPLETIONS_SHELLS: "${{ runner.os == 'Windows' && 'bash' || 'bash zsh fish' }}" }
+      - name: Check macOS deployment target
+        if: runner.os == 'macOS'
+        run: |
+          run dist-darwin-arm64
+          vtool -show-build dist/envctl-darwin-arm64
+          minos=$(vtool -show-build dist/envctl-darwin-arm64 | awk '$1 == "minos" { print $2 }')
+          test "${minos}" = 11.0
       - name: Test setup action
         run: node --test tests/*.test.mjs
       - name: Install latest release
