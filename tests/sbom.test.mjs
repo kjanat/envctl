@@ -87,6 +87,7 @@ test("SemVer prerelease and build tags are accepted", () => {
 test("malformed release inputs are rejected", () => {
 	assert.throws(() => spdxDocument({ ...source, version: "v0.8" }), /SemVer tag/);
 	assert.throws(() => spdxDocument({ ...source, version: "v1.0.0-" }), /SemVer tag/);
+	assert.throws(() => spdxDocument({ ...source, version: "v1.2.3.4" }), /SemVer tag/);
 	assert.throws(() => spdxDocument({ ...source, commit: "1c66649" }), /full SHA/);
 	assert.throws(() => spdxDocument({ ...source, created: "2026-11-29T02:22:00.000Z" }), /UTC seconds/);
 	assert.throws(() => spdxDocument({ ...source, files: [] }), /at least one binary/);
