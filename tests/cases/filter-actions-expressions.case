@@ -20,6 +20,9 @@ run: TOKEN=${{ secrets.X }}Xk7pQ2mZ9vLr4TbWc8NyH3sDf6GjA1eU npm publish
 token: ${{ 'Xk7pQ2mZ9vLr4TbWc8NyH3sDf6GjA1eU' }}
 password: ${{ format('{0}', 's3cr3tPass99xyz') }}
 token: ${{ secrets.X }}Xk7pQ2mZ9vLr4TbWc8NyH3sDf6GjA1eU
+PASSWORD: ${{ 12345678 }}
+token: ${{ secrets.X || 12345678 }}
+token: ${{ true }}
 
 %% stdout
 token: ${{ secrets.GITHUB_TOKEN }}
@@ -38,4 +41,7 @@ run: <redacted:credentials>
 run: <redacted:credentials>
 token: <redacted>
 password: <redacted>
+token: <redacted>
+PASSWORD: <redacted>
+token: <redacted>
 token: <redacted>

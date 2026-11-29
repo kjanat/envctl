@@ -143,15 +143,45 @@ static int mem_prefix_ci(const char *h, size_t hn, const char *pfx) {
 	return 1;
 }
 
+static int actions_context(const char *w, size_t n) {
+	static const char *const names[] = {"github", "env",   "vars",  "secrets",
+	                                    "inputs", "steps", "needs", "matrix",
+	                                    "runner", "job",   "jobs",  "strategy"};
+	size_t k = 0;
+	while (k < n && w[k] != '.' && w[k] != '*')
+		k++;
+	for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+		if (strlen(names[i]) == k && mem_prefix_ci(w, k, names[i]))
+			return 1;
+	}
+	return 0;
+}
+
+/* Length of a `${{ ... }}` expression that only combines context references,
+ * such as `${{ secrets.TOKEN || github.token }}`. A literal, as in `${{ 12345678 }}`,
+ * is the value itself, so an expression without a reference or with a number is 0. */
 static size_t actions_expression(const char *b, size_t bn) {
 	if (!mem_prefix(b, bn, "${{"))
 		return 0;
+	int context = 0;
+	size_t word = 0;
 	for (size_t i = 3; i + 1 < bn; i++) {
-		if (b[i] == '}' && b[i + 1] == '}')
-			return i + 2;
 		unsigned char c = (unsigned char)b[i];
-		if (!isalnum(c) && !(c && strchr(" \t_-.*|&!()[],=<>", c)))
+		int wordch = isalnum(c) || (c && strchr("_-.*", c));
+		if (word && !wordch) {
+			context |= actions_context(b + word, i - word);
+			word = 0;
+		}
+		if (b[i] == '}' && b[i + 1] == '}')
+			return context ? i + 2 : 0;
+		if (wordch) {
+			if (!word && isdigit(c))
+				return 0;
+			if (!word)
+				word = i;
+		} else if (!c || !strchr(" \t|&!()[],=<>", c)) {
 			return 0;
+		}
 	}
 	return 0;
 }
