@@ -154,10 +154,10 @@ $(ART_WINDOWS_ARM64): $(SRCS) $(STAMP) | $(DIST)
 	$(WINDOWS_ARM64_CC) $(CFLAGS) -static -s -o $@ $(SRCS)
 
 checksums:
-	@cd $(DIST) && sha256sum envctl-* > SHA256SUMS && cat SHA256SUMS
+	@cd "$(DIST)" && sha256sum envctl-* > SHA256SUMS && cat SHA256SUMS
 
 sbom:
-	@node .github/sbom.mjs $(DIST)
+	@node .github/sbom.mjs "$(DIST)"
 
 install: $(BIN)
 	mkdir -p "$(call slash,$(PREFIX))/bin"
