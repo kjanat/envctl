@@ -3,6 +3,19 @@
 	"version": "0.0.0",
 	"private": true,
 	"imports": {
-		"#action": "./action.mjs"
-	}
+		"#action": "./action.mjs",
+		"#github/*": "./.github/*"
+	},
+	"scripts": {
+		"fmt": "kfmt",
+		"prepare": "kprint schema >kprint.schema.json",
+		"typecheck": "tsrs --noEmit --allowJs --checkJs"
+	},
+	"devDependencies": {
+		"@kjanat/fmt": "latest",
+		"tsrs": "latest"
+	},
+	"trustedDependencies": [
+		"@kprint/kprint"
+	]
 }

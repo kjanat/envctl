@@ -1,0 +1,64 @@
+#:schema kprint.schema.json
+#:tombi toml-version = "v1.1.0"
+
+excludes = ["envctl", "tests/{cases,fixtures}/**"]
+plugins  = [
+  "https://plugins.dprint.dev/kjanat/shfmt-1.1.1.wasm",
+  "https://plugins.dprint.dev/kjanat/pwsh-0.2.0.wasm",
+  "npm:@dprint/json@0.26.0",
+  "npm:@dprint/markdown@0.29.0",
+  "npm:dprint-plugin-yaml@0.6.0",
+  "npm:@dprint/typescript@0.101.0",
+  "https://plugins.dprint.dev/kjanat/tombi-0.2.1.wasm",
+  "npm:@dprint/clang-format@0.3.2",
+]
+
+[pwsh]
+braceStyle          = "sameLine"
+useTabs             = true
+keywordCasing       = true
+spaceAroundOperator = true
+spaceAroundPipe     = true
+spaceAfterSeparator = true
+
+[shfmt]
+useTabs          = true
+binaryNextLine   = true
+switchCaseIndent = true
+
+[json]
+useTabs        = true
+trailingCommas = "jsonc"
+
+[yaml]
+printWidth       = 160
+preferSingleLine = true
+proseWrap        = "always"
+
+[markdown]
+textWrap = "always"
+
+[typescript]
+useTabs   = true
+lineWidth = 120
+
+[toml]
+keyValueEqualsSignAlignment = true
+
+[clangFormat]
+BasedOnStyle = "LLVM"
+UseTab       = "ForIndentation"
+IndentWidth  = 4
+TabWidth     = 4
+ColumnLimit  = 100
+
+# [exec]
+# cwd = "${configDir}"
+#
+# [[exec.commands]]
+# command       = {
+#   executable = "clang-format",
+#   args       = ["--assume-filename", "{{file_path}}"],
+# }
+# exts          = ["c", "cc", "cpp", "cxx", "h", "hh", "hpp", "hxx", "m", "mm"]
+# cacheKeyFiles = [".clang-format"]

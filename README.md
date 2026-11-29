@@ -32,7 +32,7 @@ Prefer to pick the asset yourself? [GitHub Releases] carries `linux-amd64`,
 
 ```sh
 gh release download -R kjanat/envctl \
-  --pattern envctl-linux-amd64 --output ~/.local/bin/envctl
+	--pattern envctl-linux-amd64 --output ~/.local/bin/envctl
 chmod +x ~/.local/bin/envctl
 gh attestation verify ~/.local/bin/envctl --repo kjanat/envctl
 ```
@@ -55,12 +55,12 @@ release and put `envctl` on `GITHUB_PATH` for subsequent steps:
 - run: envctl --version
 ```
 
-The action verifies the downloaded checksums, binary architecture, signed source
-commit, and build provenance before running the binary or changing
-`GITHUB_PATH`. Verification failures fail the action. Set `with: { version:
-v0.7.0 }` to select an exact release. The `version` and `path` outputs identify
-the installed release and executable. Self-hosted runners need a recent GitHub
-CLI with `gh attestation verify`; GitHub-hosted runners already provide it.
+The action downloads the binary and the release's `SHA256SUMS` from the public
+release URLs and checks the binary against it before running it or changing
+`GITHUB_PATH`. It makes no GitHub API requests and needs neither a token nor the
+GitHub CLI. Set `with: { version: v0.7.0 }` to select an exact release. The
+`version` and `path` outputs identify the installed release and executable. To
+also check build provenance, run `gh attestation verify` on the `path` output.
 
 ## Commands
 

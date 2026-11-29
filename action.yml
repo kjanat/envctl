@@ -1,8 +1,11 @@
 name: Setup envctl
-description: Install a verified envctl release and add it to PATH.
+description: Install a checksum-verified envctl release and add it to PATH.
 inputs:
   version: { description: "Release tag to install, or latest for the latest stable release.", default: latest }
-  token: { description: "GitHub token used to download and verify the release.", default: "${{ github.token }}" }
+  token:
+    description: Unused. Releases download from their public URLs without a token.
+    default: ""
+    deprecationMessage: The token input is no longer used and will be removed; drop it from `with`.
 outputs:
   version: { description: Installed release tag. }
   path: { description: Full path to the installed executable. }

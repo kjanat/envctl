@@ -15,8 +15,8 @@ than carrying an empty string forward.
 ## Flip a feature flag safely
 
 ```sh
-envctl --dry-run set .env FEATURE_X true   # look first
-envctl set .env FEATURE_X true             # then do it
+envctl --dry-run set .env FEATURE_X true # look first
+envctl set .env FEATURE_X true           # then do it
 ```
 
 The dry run prints the exact diff and writes nothing.
@@ -24,8 +24,8 @@ The dry run prints the exact diff and writes nothing.
 ## Keep a value while turning it off
 
 ```sh
-envctl disable .env DEBUG   # becomes #DEBUG=verbose
-envctl enable .env DEBUG    # back, same value
+envctl disable .env DEBUG # becomes #DEBUG=verbose
+envctl enable .env DEBUG  # back, same value
 ```
 
 Better than deleting and retyping, since the value stays in the file where you
@@ -34,9 +34,9 @@ can still read it.
 ## Rotate a secret
 
 ```sh
-envctl --dry-run set .env API_TOKEN "$new"   # confirm the target
+envctl --dry-run set .env API_TOKEN "$new" # confirm the target
 envctl set .env API_TOKEN "$new"
-envctl --redact get .env API_TOKEN           # confirm without printing it
+envctl --redact get .env API_TOKEN # confirm without printing it
 ```
 
 The value is literal, so no quoting rules inside it can bite you.
@@ -56,8 +56,8 @@ secrets came from the environment rather than a file.
 ## Show your environment to someone
 
 ```sh
-envctl env             # instead of env
-envctl env --sort      # alphabetical
+envctl env        # instead of env
+envctl env --sort # alphabetical
 ```
 
 Always redacted, one entry per line, control bytes escaped. A `LESS_TERMCAP_*`
@@ -97,7 +97,7 @@ and digest-like names stay visible.
 
 ```sh
 diff <(envctl --redact list a.env --values --sort) \
-     <(envctl --redact list b.env --values --sort)
+	<(envctl --redact list b.env --values --sort)
 ```
 
 `--sort` puts both sides in key order, and `--redact` keeps the secrets out of
@@ -124,8 +124,8 @@ Agents that inherit a TTY get redaction automatically, and there is nothing to
 configure. To make it explicit in a prompt or a tool definition:
 
 ```sh
-envctl --redact list .env --values   # never prints a real secret
-envctl redact < .env                 # same, for the whole file
+envctl --redact list .env --values # never prints a real secret
+envctl redact <.env                # same, for the whole file
 ```
 
 Both are safe to put in front of a model. `--raw` is the escape hatch when a

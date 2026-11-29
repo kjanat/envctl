@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { verifyArchitecture } from "#action";
+import { verifyArchitecture } from "#github/architecture.mjs";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { basename, resolve } from "node:path";

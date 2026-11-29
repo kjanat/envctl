@@ -349,13 +349,12 @@ run_case() {
 				(
 					sleeper=
 					trap '
-						trap - TERM INT
 						if [[ -n ${sleeper} ]]; then
 							kill "${sleeper}" 2>/dev/null || true
 							wait "${sleeper}" 2>/dev/null || true
 						fi
-						exit 0
-					' TERM INT
+					' EXIT
+					trap 'exit 0' TERM INT
 					sleep 5 &
 					sleeper=$!
 					wait "${sleeper}" || exit 0

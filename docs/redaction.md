@@ -152,7 +152,7 @@ line.
 
 ```sh
 some-agent-command 2>&1 | envctl redact
-envctl redact prod.env < build.log
+envctl redact prod.env <build.log
 cat build.log | envctl redact --no-env
 npm run build 2>&1 | envctl redact --env
 ```

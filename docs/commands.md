@@ -66,10 +66,10 @@ masked and the header reads `+++ .env (redacted)`.
 ## The process environment
 
 ```sh
-envctl get --env DATABASE_URL   # like get, but from the environment
-envctl list --env               # key names in environ order
-envctl list --env --values      # values, under the redact rules
-envctl env                      # the whole environment, always redacted
+envctl get --env DATABASE_URL # like get, but from the environment
+envctl list --env             # key names in environ order
+envctl list --env --values    # values, under the redact rules
+envctl env                    # the whole environment, always redacted
 ```
 
 `envctl env` is the safe one-word replacement for `env`:
@@ -151,11 +151,11 @@ implies `--redact` and rejects `--raw`.
 ## Help and version
 
 ```sh
-envctl -h                # short usage
-envctl --help            # long help
-envctl get --help        # one command, with only the flags it accepts
-man envctl               # full reference
-envctl --version         # the version this binary was built from
+envctl -h         # short usage
+envctl --help     # long help
+envctl get --help # one command, with only the flags it accepts
+man envctl        # full reference
+envctl --version  # the version this binary was built from
 ```
 
 `envctl get --help` and `envctl --help get` do the same thing, since the command
