@@ -29,19 +29,22 @@ const packageId = "SPDXRef-Package-envctl";
  * @param {ReleaseSource} source
  */
 export function spdxDocument({ version, commit, created, files }) {
-	if (!/^v\d+\.\d+\.\d+$/.test(version)) throw new Error(`Release version must look like v1.2.3, not ${version}`);
+	if (!/^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(version)) {
+		throw new Error(`Release version must be a SemVer tag such as v1.2.3 or v1.2.3-rc.1, not ${version}`);
+	}
 	if (!/^[0-9a-f]{40}$/.test(commit)) throw new Error(`Commit must be a full SHA, not ${commit}`);
 	if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(created)) {
 		throw new Error(`Created time must be UTC seconds, not ${created}`);
 	}
 	if (!files.length) throw new Error("A release SBOM needs at least one binary");
 	const sorted = [...files].sort((a, b) => a.name.localeCompare(b.name));
-	return {
+	const head = {
 		spdxVersion: "SPDX-2.3",
 		dataLicense: "CC0-1.0",
 		SPDXID: "SPDXRef-DOCUMENT",
 		name: `envctl-${version}`,
-		documentNamespace: `https://github.com/${repository}/spdx/${version}/${commit}`,
+	};
+	const body = {
 		creationInfo: { created, creators: ["Tool: envctl-release-sbom"] },
 		packages: [
 			{
@@ -58,7 +61,7 @@ export function spdxDocument({ version, commit, created, files }) {
 					{
 						referenceCategory: "PACKAGE-MANAGER",
 						referenceType: "purl",
-						referenceLocator: `pkg:github/${repository}@${version}`,
+						referenceLocator: `pkg:github/${repository}@${encodeURIComponent(version)}`,
 					},
 				],
 			},
@@ -82,6 +85,8 @@ export function spdxDocument({ version, commit, created, files }) {
 			})),
 		],
 	};
+	const digest = createHash("sha256").update(JSON.stringify({ ...head, ...body })).digest("hex");
+	return { ...head, documentNamespace: `https://github.com/${repository}/spdx/${version}/${digest}`, ...body };
 }
 
 /** @param {string[]} args */
