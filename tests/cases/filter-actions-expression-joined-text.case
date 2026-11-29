@@ -17,6 +17,9 @@ env: {A: ${{ secrets.X }},PASSWORD: hunter2hunter}
 - url: https://h/?a=b,c&token=${{secrets.X}}
 - run: git remote set-url origin "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/o/r.git"
 - run: git remote set-url origin https://x-access-token:${{ secrets.X }}Secr3tPass@github.com/o/r.git
+url: https://ghp_Xk7pQ2mZ9vLr4TbWc8NyH3sDf6GjA1eU:${{secrets.X}}@example.com
+- url: https://ghp_Xk7pQ2mZ9vLr4TbWc8NyH3sDf6GjA1eU:${{secrets.X}}@example.com
+- run: git push https://${{ secrets.PAT }}@github.com/o/r.git
 
 %% stdout
 url: <redacted:credentials>
@@ -33,3 +36,6 @@ env: {A: ${{ secrets.X }},PASSWORD: <redacted>}
 - url: https://h/?a=b,c&token=${{secrets.X}}
 - run: git remote set-url origin "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/o/r.git"
 - run: git remote set-url origin <redacted:credentials>
+url: <redacted:credentials>
+- url: <redacted:credentials>
+- run: git push https://${{ secrets.PAT }}@github.com/o/r.git

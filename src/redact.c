@@ -414,7 +414,7 @@ static int is_credentialed_url(const char *b, size_t bn) {
 	const char *secret_part = colon ? colon + 1 : userinfo;
 	size_t secret_len = (size_t)(at - secret_part);
 	if (secret_len && actions_expression(secret_part, secret_len) == secret_len)
-		return 0;
+		return colon && should_mask_token(userinfo, (size_t)(colon - userinfo));
 	if (colon)
 		return schemed || relative || go_dsn_host(b, bn, at);
 	/* Token-as-username: git remotes print PAT-embedded URLs this way. A real
