@@ -16,8 +16,8 @@ jobs:
           { os: ubuntu-26.04-arm, target: dist-linux-arm64, artifact: envctl-linux-arm64 },
           { os: windows-2025-vs2026, target: dist-windows-amd64, artifact: envctl-windows-amd64.exe },
           { os: windows-11-vs2026-arm, target: dist-windows-arm64, artifact: envctl-windows-arm64.exe },
-          { os: macos-15-intel, target: dist-darwin-amd64, artifact: envctl-darwin-amd64 },
-          { os: macos-15, target: dist-darwin-arm64, artifact: envctl-darwin-arm64 },
+          { os: macos-26-intel, target: dist-darwin-amd64, artifact: envctl-darwin-amd64 },
+          { os: macos-26, target: dist-darwin-arm64, artifact: envctl-darwin-arm64 },
         ]
     steps:
       - &CO { uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1, with: { persist-credentials: false } } # v7

@@ -139,11 +139,11 @@ $(ART_FREEBSD_ARM64): $(SRCS) $(STAMP) | $(DIST)
 
 dist-darwin-amd64: $(ART_DARWIN_AMD64)
 $(ART_DARWIN_AMD64): $(SRCS) $(STAMP) | $(DIST)
-	$(DARWIN_CC) $(CFLAGS) -o $@ $(SRCS)
+	$(DARWIN_CC) $(CFLAGS) -mmacosx-version-min=11.0 -o $@ $(SRCS)
 
 dist-darwin-arm64: $(ART_DARWIN_ARM64)
 $(ART_DARWIN_ARM64): $(SRCS) $(STAMP) | $(DIST)
-	$(DARWIN_CC) $(CFLAGS) -o $@ $(SRCS)
+	$(DARWIN_CC) $(CFLAGS) -mmacosx-version-min=11.0 -o $@ $(SRCS)
 
 dist-windows-amd64: $(ART_WINDOWS_AMD64)
 $(ART_WINDOWS_AMD64): $(SRCS) $(STAMP) | $(DIST)
