@@ -16,6 +16,8 @@ url: https://h/?token=${{secrets.X}}&a=b
 - PASSWORD: ${{ secrets.X }}Secr3tPass
 - PASSWORD: ${{ secrets.X }}
 echo ${{ github.sha }}ghp_Xk7pQ2mZ9vLr4TbWc8NyH3sDf6GjA1eU
+run --api-key=${{secrets.X}}CorrectHorse7
+run --api-key=${{secrets.X}}
 
 %% stdout
 db: <redacted:credentials>
@@ -24,10 +26,12 @@ db: Server=example;Password=${{secrets.X}};Db=x
 - run: PASSWORD=<redacted> ./deploy
 - run: PASSWORD=<redacted> ./deploy
 - run: PASSWORD=${{secrets.X}} ./deploy
-- url: <redacted:credentials>
+- url: https://h/?token=<redacted>
 - url: https://h/?token=${{secrets.X}}&a=b
 url: https://h/?token=${{secrets.X}}&a=b
 - PASSWORD: <redacted>
 - PASSWORD: <redacted>
 - PASSWORD: ${{ secrets.X }}
 echo ${{ github.sha }}<redacted>
+run --api-key=<redacted>
+run --api-key=${{secrets.X}}

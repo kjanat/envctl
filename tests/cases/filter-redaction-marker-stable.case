@@ -11,6 +11,9 @@ x secret: <redacted:credentials>
 x secret: <redacted:private-key>
 x secret: <Xk7pQ2mZ9vLr4TbWc8NyH3sDf6GjA1eU>
 x name: <foo>
+- PASSWORD: <redacted>CorrectHorse7
+- PASSWORD: <redacted>,CorrectHorse7
+- PASSWORD: <redacted>, next
 
 %% stdout
 secret: <redacted>
@@ -21,3 +24,6 @@ x secret: <redacted:credentials>
 x secret: <redacted:private-key>
 x secret: <redacted>
 x name: <foo>
+- PASSWORD: <redacted>
+- PASSWORD: <redacted>
+- PASSWORD: <redacted>, next

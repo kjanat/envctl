@@ -203,7 +203,17 @@ static size_t actions_expression_filling_whole_value(const char *b, size_t bn) {
 	if (!x || x == bn)
 		return x;
 	unsigned char c = (unsigned char)b[x];
-	return isspace(c) || strchr(";,&#\"'`)]}>", c) ? x : 0;
+	if (c == ',' || c == '&') {
+		size_t j = x + 1;
+		unsigned char after = j < bn ? (unsigned char)b[j] : 0;
+		if (!after || isspace(after) || (c == '&' && after == '&'))
+			return x;
+		while (c == '&' && j < bn &&
+		       (isalnum((unsigned char)b[j]) || (b[j] && strchr("_-.[]", b[j]))))
+			j++;
+		return c == '&' && j > x + 1 && j < bn && b[j] == '=' ? x : 0;
+	}
+	return isspace(c) || strchr(";#\"'`)]}>", c) ? x : 0;
 }
 
 static int pathish_key_suffix(const char *k) {
@@ -388,7 +398,7 @@ static int is_credentialed_url(const char *b, size_t bn) {
 	}
 	const char *end = b + bn;
 	const char *at = NULL;
-	int colon = 0;
+	const char *colon = NULL;
 	for (const char *p = userinfo; p < end; p++) {
 		if (*p == '/')
 			break;
@@ -396,10 +406,14 @@ static int is_credentialed_url(const char *b, size_t bn) {
 			at = p;
 			break;
 		}
-		if (*p == ':')
-			colon = 1;
+		if (*p == ':' && !colon)
+			colon = p;
 	}
 	if (!at || at == userinfo)
+		return 0;
+	const char *secret_part = colon ? colon + 1 : userinfo;
+	size_t secret_len = (size_t)(at - secret_part);
+	if (secret_len && actions_expression(secret_part, secret_len) == secret_len)
 		return 0;
 	if (colon)
 		return schemed || relative || go_dsn_host(b, bn, at);
@@ -932,6 +946,7 @@ const char *value_body(const char *raw, size_t *len) {
 }
 
 static int is_text_delim(unsigned char c);
+static size_t end_of_text_joined_to_value(const char *in, size_t n, size_t i);
 static int is_keychar(unsigned char c);
 static char *key_run(const char *s, size_t n);
 static char *tail_key_run(const char *s, size_t n);
@@ -967,7 +982,7 @@ static int embedded_secret_token(const char *b, size_t bn) {
 	while (p < bn) {
 		while (p < bn && is_text_delim((unsigned char)b[p]))
 			p++;
-		size_t s = p;
+		size_t s = p, trim_floor = p;
 		size_t xn = actions_expression(b + s, bn - s);
 		if (xn) {
 			p = s + xn;
@@ -989,13 +1004,12 @@ static int embedded_secret_token(const char *b, size_t bn) {
 				continue;
 			}
 			if (vx) {
-				p = vs + vx;
-				while (p < bn && !is_text_delim((unsigned char)b[p]))
-					p++;
+				trim_floor = vs + vx;
+				p = end_of_text_joined_to_value(b, bn, trim_floor);
 			}
 		}
 		size_t te = p;
-		while (te > s && strchr(".,;:)]}\"'", b[te - 1]))
+		while (te > trim_floor && strchr(".,;:)]}\"'", b[te - 1]))
 			te--;
 		if (te > s && (size_t)(te - s) < bn &&
 		    (should_mask_token(b + s, te - s) || assigned_secret(b + s, te - s)))
@@ -1225,6 +1239,36 @@ static int is_text_delim(unsigned char c) {
 }
 
 static int is_keychar(unsigned char c) { return isalnum(c) || c == '_' || c == '-'; }
+
+static size_t end_of_text_joined_to_value(const char *in, size_t n, size_t i) {
+	while (i < n) {
+		unsigned char c = (unsigned char)in[i];
+		if (c == '\\' && i + 1 < n) {
+			i += 2;
+		} else if (c == ',' && i + 1 < n && !is_text_delim((unsigned char)in[i + 1])) {
+			size_t j = i + 1;
+			while (j < n && !is_text_delim((unsigned char)in[j]))
+				j++;
+			if (in[j - 1] == ':')
+				break;
+			i = j;
+		} else if (is_text_delim(c)) {
+			break;
+		} else {
+			i++;
+		}
+	}
+	return i;
+}
+
+static int escaped_blank_at(const char *in, size_t s, size_t p) {
+	return p > s && in[p - 1] == '\\' && (in[p] == ' ' || in[p] == '\t');
+}
+
+static int query_value_continues_past_comma(const char *in, size_t n, size_t s, size_t p) {
+	return p + 1 < n && in[p] == ',' && !is_text_delim((unsigned char)in[p + 1]) &&
+	       memchr(in + s, '?', p - s) && memchr(in + s, '=', p - s);
+}
 
 static size_t lead_ws_n(const char *in, size_t n) {
 	size_t i = 0;
@@ -1673,16 +1717,28 @@ static int mask_json_pair(const char *in, size_t inlen, size_t *p, char **out, s
 	return 1;
 }
 
+static const char *closing_quote_after(const char *in, size_t n, size_t open) {
+	if (open + 1 >= n)
+		return NULL;
+	if (in[open] == '"')
+		return unescaped_quote(in + open + 1, n - open - 1, '"', NULL);
+	return memchr(in + open + 1, in[open], n - open - 1);
+}
+
 static size_t shell_word_end_after_closing_quote(const char *in, size_t n, size_t i) {
 	if (i >= n)
 		return i;
 	unsigned char first = (unsigned char)in[i];
-	if (first != '"' && first != '\'' && (is_text_delim(first) || strchr(".:!?", first)))
+	int prose_punctuation = first == ':' || (first && strchr(".!?", first) &&
+	                                         (i + 1 >= n || isspace((unsigned char)in[i + 1])));
+	if (first != '"' && first != '\'' && (is_text_delim(first) || prose_punctuation))
 		return i;
 	while (i < n) {
 		unsigned char c = (unsigned char)in[i];
-		if (c == '"' || c == '\'') {
-			const char *cl = i + 1 < n ? memchr(in + i + 1, c, n - i - 1) : NULL;
+		if (c == '\\' && i + 1 < n) {
+			i += 2;
+		} else if (c == '"' || c == '\'') {
+			const char *cl = closing_quote_after(in, n, i);
 			if (!cl)
 				break;
 			i = (size_t)(cl - in) + 1;
@@ -1712,7 +1768,7 @@ static void mask_tokens(const char *in, size_t inlen, char **out, size_t *outcap
 		if (is_text_delim((unsigned char)in[p])) {
 			if (pend && (in[p] == '"' || in[p] == '\'')) {
 				char qc = in[p];
-				const char *cl = p + 1 < inlen ? memchr(in + p + 1, qc, inlen - p - 1) : NULL;
+				const char *cl = closing_quote_after(in, inlen, p);
 				if (cl) {
 					size_t is = p + 1, ie = (size_t)(cl - in);
 					size_t we = shell_word_end_after_closing_quote(in, inlen, ie + 1);
@@ -1775,6 +1831,7 @@ static void mask_tokens(const char *in, size_t inlen, char **out, size_t *outcap
 				while (ae < inlen && in[ae] != '>' && !isspace((unsigned char)in[ae]))
 					ae++;
 				if (ae < inlen && in[ae] == '>' && ae > p + 1) {
+					ae = end_of_text_joined_to_value(in, inlen, ae + 1) - 1;
 					size_t an = ae + 1 - p;
 					if (keyed_mask(pend, in + p, an)) {
 						const char *tok = redact_token_n(in + p, an);
@@ -1796,9 +1853,7 @@ static void mask_tokens(const char *in, size_t inlen, char **out, size_t *outcap
 
 		size_t xn = in[p] == '$' ? actions_expression(in + p, inlen - p) : 0;
 		if (xn && pend && !actions_expression_filling_whole_value(in + p, inlen - p)) {
-			size_t we = p + xn;
-			while (we < inlen && !is_text_delim((unsigned char)in[we]))
-				we++;
+			size_t we = end_of_text_joined_to_value(in, inlen, p + xn);
 			if (keyed_mask(pend, in + p, we - p)) {
 				const char *tok = redact_token_n(in + p, we - p);
 				buf_put(out, outcap, len, tok, strlen(tok));
@@ -1820,9 +1875,17 @@ static void mask_tokens(const char *in, size_t inlen, char **out, size_t *outcap
 			continue;
 		}
 
-		size_t s = p;
-		while (p < inlen && !is_text_delim((unsigned char)in[p]))
-			p++;
+		size_t s = p, trim_floor = p;
+		while (p < inlen) {
+			size_t inner = in[p] == '$' ? actions_expression(in + p, inlen - p) : 0;
+			if (inner)
+				trim_floor = p += inner;
+			else if (!is_text_delim((unsigned char)in[p]) || escaped_blank_at(in, s, p) ||
+			         query_value_continues_past_comma(in, inlen, s, p))
+				p++;
+			else
+				break;
+		}
 		size_t e = p, te = e;
 		/* The comma after an argon2/scrypt parameter is a delimiter, so the
 		 * token walk stops mid-hash; give a crypt-looking token one chance
@@ -1839,7 +1902,7 @@ static void mask_tokens(const char *in, size_t inlen, char **out, size_t *outcap
 				continue;
 			}
 		}
-		while (te > s && strchr(".,;:)]}\"'", in[te - 1]))
+		while (te > trim_floor && strchr(".,;:)]}\"'", in[te - 1]))
 			te--;
 
 		size_t eq = s;
@@ -1852,11 +1915,13 @@ static void mask_tokens(const char *in, size_t inlen, char **out, size_t *outcap
 		                ? actions_expression(in + eq + 1, inlen - eq - 1)
 		                : 0;
 		if (kx && !actions_expression_filling_whole_value(in + eq + 1, inlen - eq - 1)) {
-			size_t vs = eq + 1, we = vs + kx;
-			while (we < inlen && !is_text_delim((unsigned char)in[we]))
-				we++;
-			size_t hs = key ? vs : s;
-			int hit = key ? keyed_mask(key, in + vs, we - vs) : should_mask_token(in + s, we - s);
+			size_t vs = eq + 1, we = end_of_text_joined_to_value(in, inlen, vs + kx);
+			char *value_key = key ? key : tail_key_run(in + s, eq - s);
+			size_t hs = value_key ? vs : s;
+			int hit = value_key ? keyed_mask(value_key, in + vs, we - vs)
+			                    : should_mask_token(in + s, we - s);
+			if (value_key != key)
+				free(value_key);
 			buf_put(out, outcap, len, in + s, hs - s);
 			if (hit) {
 				const char *tok = redact_token_n(in + hs, we - hs);

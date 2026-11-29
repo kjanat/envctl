@@ -37,7 +37,7 @@ run: TOKEN=${{ secrets.NPM_TOKEN }} npm publish
 run: PASSWORD=${{ secrets.DB_PASSWORD }} ./migrate
 url: https://api.example.com/v1?token=${{ secrets.API_TOKEN }}
 run: <redacted:credentials>
-- run: curl <redacted:credentials>{{ secrets.API_TOKEN }}
+- run: curl <redacted:credentials>
 run: <redacted:credentials>
 token: <redacted>
 password: <redacted>
