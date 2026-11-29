@@ -1,0 +1,31 @@
+%% args
+redact
+--no-env
+
+%% stdin
+password: !Secr3tPass
+password: &Secr3tPass
+- password: !Secr3tPass
+password: !Secr3tPass # c
+secret: &a !Secr3tPass
+env: { PASSWORD: !Secr3tPass }
+env: { PASSWORD: !Secr3tPass, B: x }
+x PASSWORD: &Secr3tPass
+x PASSWORD: !Secr3tPass # c
+secret: !!str
+  Secr3tPass
+plain: ok
+
+%% stdout
+password: <redacted>
+password: <redacted>
+- password: <redacted>
+password: <redacted>
+secret: &a <redacted>
+env: { PASSWORD: <redacted> }
+env: { PASSWORD: <redacted>, B: x }
+x PASSWORD: <redacted>
+x PASSWORD: <redacted> # c
+secret: <redacted>
+  <redacted>
+plain: ok

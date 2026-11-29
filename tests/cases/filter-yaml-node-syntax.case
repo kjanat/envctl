@@ -64,7 +64,7 @@ folded:
       <redacted>
   - name: next
 anchored:
-  secret: &ubiquiti
+  secret: <redacted>
     <redacted>
   region: us-west-2
 secrets:

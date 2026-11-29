@@ -155,10 +155,11 @@ Unmasked, `get` prints the whole value and `list --values` prints the first
 line.
 
 In filter mode, YAML anchors and tags (`&name`, `!!str`) before a value stay
-visible and the value after them is judged. A YAML block scalar (`key: |`,
-`key: >-`) or a key whose value starts on the next line is judged line by line
-under that key until the indentation returns. The first masked line prints as
-one token, and the rest of that value is dropped.
+visible and the value after them is judged. An anchor or tag with no value after
+it on the line is judged as the value. A YAML block scalar (`key: |`, `key: >-`)
+or a key whose value starts on the next line is judged line by line under that
+key until the indentation returns. The first masked line prints as one token,
+and the rest of that value is dropped.
 
 ## Filter mode
 

@@ -1248,12 +1248,17 @@ static const char *unescaped_quote(const char *s, size_t n, char quote, int *bac
 	return NULL;
 }
 
+static int yaml_node_value_follows_property(const char *in, size_t n, size_t i) {
+	i += lead_ws_n(in + i, n - i);
+	return i < n && in[i] && !strchr("#}],\r\n", in[i]);
+}
+
 static size_t yaml_properties_end(const char *in, size_t n, size_t i) {
 	while (i < n && (in[i] == '&' || in[i] == '!')) {
 		size_t j = i;
 		while (j < n && in[j] != ' ' && in[j] != '\t')
 			j++;
-		if (j >= n)
+		if (!yaml_node_value_follows_property(in, n, j))
 			return i;
 		i = j + lead_ws_n(in + j, n - j);
 	}
@@ -1674,7 +1679,8 @@ static void mask_tokens(const char *in, size_t inlen, char **out, size_t *outcap
 		const char *kn = key ? key : pend;
 		int bare = key && te == ms;
 		int separator = !key && pend && te - s == 1 && in[s] == '=';
-		int property = !key && pend && te - s > 1 && (in[s] == '&' || in[s] == '!');
+		int property = !key && pend && te - s > 1 && (in[s] == '&' || in[s] == '!') &&
+		               yaml_node_value_follows_property(in, inlen, te);
 
 		int keyed = kn && te > ms && !separator && !property;
 		int hit = keyed && keyed_mask(kn, in + ms, te - ms);
@@ -2068,7 +2074,8 @@ static int yaml_entry_line(const char *in, size_t n) {
 	return i < n && in[i] == ':' && (i + 1 == n || in[i + 1] == ' ' || in[i + 1] == '\t');
 }
 
-static char *yaml_opener(const char *in, size_t n, size_t *col, int *block) {
+static char *yaml_opener(const char *in, size_t n, size_t *col, int *block,
+                         int *property_may_be_value) {
 	while (n && (in[n - 1] == '\r' || in[n - 1] == ' ' || in[n - 1] == '\t'))
 		n--;
 	size_t i = lead_ws_n(in, n);
@@ -2084,6 +2091,7 @@ static char *yaml_opener(const char *in, size_t n, size_t *col, int *block) {
 		return NULL;
 	i++;
 	*block = 0;
+	*property_may_be_value = 0;
 	while (i < n) {
 		size_t w = lead_ws_n(in + i, n - i);
 		if (!w)
@@ -2094,6 +2102,7 @@ static char *yaml_opener(const char *in, size_t n, size_t *col, int *block) {
 		if (in[i] == '&' || in[i] == '!') {
 			while (i < n && in[i] != ' ' && in[i] != '\t')
 				i++;
+			*property_may_be_value = !yaml_node_value_follows_property(in, n, i);
 		} else if (!*block && (in[i] == '|' || in[i] == '>')) {
 			*block = 1;
 			i++;
@@ -2330,13 +2339,17 @@ int scan_text_line(const char *in, size_t inlen, const char *eol, size_t eollen,
 	if (!yaml_content) {
 		size_t col = 0;
 		int block = 0;
-		char *key = yaml_opener(in, inlen, &col, &block);
+		int property_may_be_value = 0;
+		char *key = yaml_opener(in, inlen, &col, &block, &property_may_be_value);
 		if (key && yaml_value_key(key)) {
 			yaml_reset(st);
 			st->yaml_key = key;
 			st->yaml_indent = col;
 			st->yaml_block = block;
-			buf_put(out, outcap, &len, in, inlen);
+			if (property_may_be_value)
+				scan_segments(in, inlen, out, outcap, &len, st, 1);
+			else
+				buf_put(out, outcap, &len, in, inlen);
 			goto done;
 		}
 		free(key);
