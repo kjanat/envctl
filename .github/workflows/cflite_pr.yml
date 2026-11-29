@@ -1,0 +1,21 @@
+name: ClusterFuzzLite PR fuzzing
+on:
+  pull_request:
+    paths: [src/**, fuzz/**, .clusterfuzzlite/**, .github/workflows/cflite_pr.yml]
+permissions: { contents: read, actions: read }
+jobs:
+  fuzz:
+    name: fuzz (${{ matrix.sanitizer }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    concurrency: { group: "${{ github.workflow }}-${{ matrix.sanitizer }}-${{ github.ref }}", cancel-in-progress: true }
+    strategy: { fail-fast: false, matrix: { sanitizer: [address, undefined] } }
+    steps:
+      - uses: google/clusterfuzzlite/actions/build_fuzzers@884713a6c30a92e5e8544c39945cd7cb630abcd1 # v1
+        with: { language: c, github-token: "${{ github.token }}", sanitizer: "${{ matrix.sanitizer }}" }
+      - uses: google/clusterfuzzlite/actions/run_fuzzers@884713a6c30a92e5e8544c39945cd7cb630abcd1 # v1
+        with:
+          github-token: ${{ github.token }}
+          fuzz-seconds: 300
+          mode: code-change
+          sanitizer: ${{ matrix.sanitizer }}
