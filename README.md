@@ -1,5 +1,7 @@
 # envctl
 
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/kjanat/envctl/badge)](https://scorecard.dev/viewer/?uri=github.com/kjanat/envctl)
+
 Edit one key in an env file without disturbing anything else, and keep secrets
 out of your terminal while you do it.
 
@@ -35,6 +37,14 @@ gh release download -R kjanat/envctl \
 	--pattern envctl-linux-amd64 --output ~/.local/bin/envctl
 chmod +x ~/.local/bin/envctl
 gh attestation verify ~/.local/bin/envctl --repo kjanat/envctl
+```
+
+Each release also carries `envctl.spdx.json`, an SPDX 2.3 SBOM with every
+binary's checksums, attested for the same binaries:
+
+```sh
+gh attestation verify ~/.local/bin/envctl --repo kjanat/envctl \
+	--predicate-type https://spdx.dev/Document/v2.3
 ```
 
 From source, with any C11 compiler:
