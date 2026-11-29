@@ -1,4 +1,4 @@
-# yaml-language-server: $schema=https://cdn.jsdelivr.net/gh/kjanat/actionlint/actionlint.schema.json
+# yaml-language-server: $schema=https://cdn.jsdelivr.net/gh/kjanat/actionlint@1/actionlint.schema.json
 # github-hosted-runners: https://docs.github.com/actions/reference/runners/github-hosted-runners
 # available-images: https://github.com/actions/runner-images#available-images
 ---
@@ -7,4 +7,11 @@ policy:
   require-job-timeout: true
   required-actions: []
   require-commit-hash: false
-config-secrets: []
+config-secrets: [DOCKERHUB_TOKEN]
+paths:
+  # `"${{ insert }}": "${{ matrix }}"` spreads the build matrix into env, which
+  # GitHub supports and actionlint v1 does not know.
+  .github/workflows/release.yml:
+    ignore:
+      - 'undefined variable "insert"'
+      - 'object, array, and null values should not be evaluated in template with \$\{\{ \}\} but evaluating the value of type \{apt: string;'

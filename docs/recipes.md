@@ -97,7 +97,7 @@ and digest-like names stay visible.
 
 ```sh
 diff <(envctl --redact list a.env --values --sort) \
-	<(envctl --redact list b.env --values --sort)
+  <(envctl --redact list b.env --values --sort)
 ```
 
 `--sort` puts both sides in key order, and `--redact` keeps the secrets out of

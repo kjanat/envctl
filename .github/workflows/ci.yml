@@ -8,17 +8,21 @@ jobs:
     name: ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
-    strategy: { matrix: { os: [ubuntu-26.04, macos-26, windows-2025-vs2026] }, fail-fast: false }
+    strategy: { matrix: { os: [ubuntu-26.04, macos-26, windows-latest] }, fail-fast: false }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: kjanat/runner@b32ea932a1813ae0be44e755c16df9f9f5ca86a4 # v0.28.0
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y zsh fish
+        run: sudo apt-get update && sudo apt-get install -y zsh fish musl-tools
       # bash 3.2 ships with macOS and cannot run tests/completions.sh.
       - if: runner.os == 'macOS'
         run: brew untap aws/tap && brew install fish bash
       - run: run test
         env: { COMPLETIONS_SHELLS: "${{ runner.os == 'Windows' && 'bash' || 'bash zsh fish' }}" }
+      # the release links musl, not the glibc the suite above ran against
+      - name: Test the musl release build
+        if: runner.os == 'Linux'
+        run: run dist-linux-amd64 && tests/run.sh dist/envctl-linux-amd64 && tests/roundtrip.sh dist/envctl-linux-amd64
       - name: Check macOS deployment target
         if: runner.os == 'macOS'
         run: |
@@ -26,6 +30,14 @@ jobs:
           vtool -show-build dist/envctl-darwin-arm64
           minos=$(vtool -show-build dist/envctl-darwin-arm64 | awk '$1 == "minos" { print $2 }')
           test "${minos}" = 11.0
+      # what the release SBOM records for each binary's compiler and C library
+      - name: Record the toolchain
+        run: mkdir -p dist && .github/build-info.sh "dist/envctl-${OS}-${ARCH}${EXT}" "${COMPILER}"
+        env:
+          OS: ${{ case(runner.os == 'macOS', 'darwin', runner.os == 'Windows', 'windows', 'linux') }}
+          ARCH: ${{ case(runner.arch == 'ARM64', 'arm64', 'amd64') }}
+          EXT: ${{ case(runner.os == 'Windows', '.exe', '') }}
+          COMPILER: ${{ case(runner.os == 'Windows', 'gcc', runner.os == 'Linux', 'musl-gcc', 'cc') }}
       - name: Test setup action
         run: node --test tests/*.test.mjs
       - name: Install latest release

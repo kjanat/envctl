@@ -1,0 +1,8 @@
+bun                     1.4
+cargo:rshellcheck       1
+github:kjanat/kprint    0.65
+github:tombi-toml/tombi 1
+nodejs                  24
+npm                     12
+npm:renovate            45
+npm:tsrs                latest

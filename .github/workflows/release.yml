@@ -1,49 +1,84 @@
 name: release
-on: { push: { tags: ["v*.*.*"] } }
+on:
+  push: { tags: ["v*.*.*"] }
+  # A dry run: builds and checks every binary from the chosen ref, publishes nothing.
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version the binaries report. Defaults to the ref's name."
+        type: string
+        default: ""
 permissions: { contents: read }
 defaults: { run: { shell: bash } }
-env: { RUNNER_RUNNER: make }
 jobs:
   build:
-    name: ${{ matrix.target }}
-    runs-on: ${{ matrix.os }}
+    name: ${{ matrix.system }}-${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        include: [
-          { os: ubuntu-26.04, target: dist-linux-amd64, artifact: envctl-linux-amd64 },
-          { os: ubuntu-26.04-arm, target: dist-linux-arm64, artifact: envctl-linux-arm64 },
-          { os: windows-2025-vs2026, target: dist-windows-amd64, artifact: envctl-windows-amd64.exe },
-          { os: windows-11-vs2026-arm, target: dist-windows-arm64, artifact: envctl-windows-arm64.exe },
-          { os: macos-26-intel, target: dist-darwin-amd64, artifact: envctl-darwin-amd64 },
-          { os: macos-26, target: dist-darwin-arm64, artifact: envctl-darwin-arm64 },
-        ]
+        system: [linux, windows, darwin]
+        arch: [amd64, arm64]
+        # Each entry adds its keys to every system/arch pair it matches; a later
+        # entry may replace a key an earlier one added, never an axis value.
+        # pretty-yaml-ignore
+        include:
+          - { system: darwin,  arch: amd64,  runner: macos-26-intel   }
+          - { system: darwin,  arch: arm64,  runner: macos-26         }
+          - { system: darwin,  cc: cc                                 }
+          - { system: linux,   arch: amd64,  runner: ubuntu-26.04     }
+          - { system: linux,   arch: arm64,  runner: ubuntu-26.04-arm }
+          - { system: linux,   cc: musl-gcc, apt: musl-tools          }
+          - { system: windows, arch: amd64,  runner: windows-latest   }
+          - { system: windows, cc: gcc,      ext: .exe                }
+          # The ARM64 image's LLVM targets MSVC, and GCC targets Windows on ARM only
+          # from GCC 15, so clang comes from the MSYS2 the image ships in C:\msys64.
+          # MSYSTEM picks its CLANGARM64 tools; CHERE_INVOKING keeps the login
+          # shell in the workspace.
+          - system: windows
+            arch: arm64
+            runner: windows-11-arm
+            cc: clang --target=aarch64-w64-windows-gnu
+            MSYSTEM: CLANGARM64
+            CHERE_INVOKING: "1"
+            pacman: make mingw-w64-clang-aarch64-clang
+    # Every matrix key becomes an environment variable. Windows ignores case in
+    # their names, so a key named os or shell would replace OS or SHELL; MSYSTEM
+    # and CHERE_INVOKING above are the ones meant for MSYS2.
+    env:
+      "${{ insert }}": "${{ matrix }}"
+      VERSION: &version ${{ inputs.version || github.ref_name }}
+      ARTIFACT: envctl-${{ matrix.system }}-${{ matrix.arch }}${{ matrix.ext }}
+    defaults: { run: { shell: "${{ case(matrix.MSYSTEM != '', 'C:\\msys64\\usr\\bin\\bash.exe -leo pipefail {0}', 'bash') }}" } }
     steps:
       - &CO { uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1, with: { persist-credentials: false } } # v7
-      - uses: kjanat/runner@b32ea932a1813ae0be44e755c16df9f9f5ca86a4 # v0.28.0
-      - name: Set up ARM64 compiler
-        if: matrix.target == 'dist-windows-arm64'
-        uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2
-        with: { msystem: CLANGARM64, update: true, install: "make mingw-w64-clang-aarch64-clang" }
-      - name: Build artifact
-        if: matrix.target != 'dist-windows-arm64'
-        run: run '${{ matrix.target }}'
-      - name: Build ARM64 Windows artifact
-        if: matrix.target == 'dist-windows-arm64'
-        shell: msys2 {0}
-        run: make dist-windows-arm64 VERSION="${GITHUB_REF_NAME}"
+      - name: Install ${{ matrix.apt }}
+        if: matrix.apt != ''
+        run: sudo apt-get update && sudo apt-get install -y ${{ matrix.apt }}
+      - name: Install ${{ matrix.pacman }}
+        if: matrix.pacman != ''
+        run: pacman -Sy --noconfirm --needed ${{ matrix.pacman }}
+      # The compiler goes to make by name, so the toolchain record names the one that ran.
+      - name: Build ${{ env.ARTIFACT }} with ${{ matrix.cc }}
+        run: |
+          read -ra compiler <<< "${cc}"
+          var="$(tr '[:lower:]' '[:upper:]' <<< "${system}_${arch}_CC")"
+          make "dist-${system}-${arch}" "${var}=${cc}"
+          .github/build-info.sh "dist/${ARTIFACT}" "${compiler[@]}"
       - name: Verify artifact architecture and version
-        run: node .github/check-artifact.mjs "dist/${ARTIFACT}"
-        env: { ARTIFACT: "${{ matrix.artifact }}" }
+        shell: bash
+        run: node .github/check-artifact.mjs "dist/${ARTIFACT}" "${VERSION}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with: { if-no-files-found: error, name: "${{ matrix.artifact }}", path: "dist/${{ matrix.artifact }}" }
+        with: { if-no-files-found: error, name: "${{ env.ARTIFACT }}", path: "dist/${{ env.ARTIFACT }}\ndist/build-info-*.txt" }
+
   build-freebsd:
     uses: $/.github/workflows/freebsd.yml
-    with: { version: "${{ github.ref_name }}" }
+    with: { version: *version }
   publish:
     name: publish
     needs: [build, build-freebsd]
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions: { contents: write, id-token: write, attestations: write }
@@ -89,3 +124,10 @@ jobs:
           body_path: ${{ runner.temp }}/notes.md
           generate_release_notes: true
           fail_on_unmatched_files: true
+
+  docker:
+    needs: publish
+    uses: $/.github/workflows/docker.yml
+    permissions: { contents: read, packages: write, id-token: write, attestations: write }
+    with: { release_tag: "${{ github.ref_name }}" }
+    secrets: inherit

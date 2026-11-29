@@ -9,13 +9,18 @@
 	"scripts": {
 		"fmt": "kfmt",
 		"prepare": "kprint schema >kprint.schema.json",
-		"typecheck": "tsrs --noEmit --allowJs --checkJs"
+		"typecheck": "tsrs --noEmit"
 	},
 	"devDependencies": {
 		"@kjanat/fmt": "latest",
+		"@socketsecurity/bun-security-scanner": "^1",
+		"@types/node": "^24",
 		"tsrs": "latest"
 	},
-	"trustedDependencies": [
-		"@kprint/kprint"
-	]
+	"devEngines": {
+		"packageManager": {
+			"name": "bun",
+			"onFail": "ignore"
+		}
+	}
 }

@@ -7,7 +7,7 @@ make
 ```
 
 Needs a C11 compiler (`cc` by default). Override with `CC=` / `CFLAGS=` /
-`PREFIX=` as usual.\
+`PREFIX=` as usual.  
 The build must stay warning-free at `-Wall -Wextra -Wpedantic -Wshadow`.
 
 ## Source layout
@@ -113,8 +113,8 @@ To fuzz locally with clang:
 
 ```sh
 clang -g -O1 -std=c11 -Isrc -DENVCTL_VERSION='"fuzz"' \
-	-fsanitize=fuzzer,address,undefined $(ls src/*.c | grep -v main.c) \
-	fuzz/redact_fuzzer.c -o redact_fuzzer
+  -fsanitize=fuzzer,address,undefined $(ls src/*.c | grep -v main.c) \
+  fuzz/redact_fuzzer.c -o redact_fuzzer
 ./redact_fuzzer -max_total_time=60 "$(mktemp -d)" tests/cases
 ```
 
@@ -130,12 +130,13 @@ kprint fmt                        # clang-format for C, shfmt for shell, plus md
 rshellcheck tests/*.sh install.sh # https://github.com/kjanat/shellcheck-rs
 ```
 
-- kprint: https://github.com/kjanat/kprint,\
-  both configured in [`kprint.toml`]. Format using `kprint fmt [files...]`, or
-  `make fmt`.
+- kprint: https://github.com/kjanat/kprint, both configured in [`kprint.toml`].  
+  Format using `kprint fmt [files...]`, or `make fmt`.
 - rshellcheck: https://github.com/kjanat/shellcheck-rs
 
-CI runs `make test` on Linux, macOS, and Windows.
+CI runs `make test` on Linux, macOS, and Windows. On Linux it runs the suite
+again against the musl build the release ships (`make dist-linux-amd64`, which
+needs `musl-gcc`; `musl-tools` on Debian and Ubuntu).
 
 The setup action has separate tests: `node --test tests/*.test.mjs`. CI also
 installs a published release through the action and checks that later steps can

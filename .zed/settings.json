@@ -5,5 +5,14 @@
 	"line_ending": "detect",
 	"ensure_final_newline_on_save": false,
 	"formatter": [{ "external": { "command": "kprint", "arguments": ["fmt", "--stdin", "{buffer_path}"] } }],
-	"prettier": { "allowed": false }
+	"prettier": { "allowed": false },
+	"file_types": {
+		"GitHub Actions": ["**/workflows/*.y*"]
+	},
+	"languages": {
+		"GitHub Actions": {
+			"tab_size": 2,
+			"hard_tabs": false
+		}
+	}
 }

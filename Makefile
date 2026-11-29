@@ -18,11 +18,13 @@ DEPS := $(OBJS:.o=.d)
 STAMP := .version
 
 # All release artifacts are built natively on the matching runner.
-LINUX_AMD64_CC   ?= $(CC)
-LINUX_ARM64_CC   ?= $(CC)
+# Linux links musl statically: MIT licensed, unlike glibc, and runs on any distro.
+LINUX_AMD64_CC   ?= musl-gcc
+LINUX_ARM64_CC   ?= musl-gcc
 WINDOWS_AMD64_CC ?= gcc
 WINDOWS_ARM64_CC ?= clang --target=aarch64-w64-windows-gnu
-DARWIN_CC        ?= $(CC)
+DARWIN_AMD64_CC  ?= $(CC)
+DARWIN_ARM64_CC  ?= $(CC)
 FREEBSD_AMD64_CC ?= $(CC)
 FREEBSD_ARM64_CC ?= $(CC)
 
@@ -139,11 +141,11 @@ $(ART_FREEBSD_ARM64): $(SRCS) $(STAMP) | $(DIST)
 
 dist-darwin-amd64: $(ART_DARWIN_AMD64)
 $(ART_DARWIN_AMD64): $(SRCS) $(STAMP) | $(DIST)
-	$(DARWIN_CC) $(CFLAGS) -mmacosx-version-min=11.0 -o $@ $(SRCS)
+	$(DARWIN_AMD64_CC) $(CFLAGS) -mmacosx-version-min=11.0 -o $@ $(SRCS)
 
 dist-darwin-arm64: $(ART_DARWIN_ARM64)
 $(ART_DARWIN_ARM64): $(SRCS) $(STAMP) | $(DIST)
-	$(DARWIN_CC) $(CFLAGS) -mmacosx-version-min=11.0 -o $@ $(SRCS)
+	$(DARWIN_ARM64_CC) $(CFLAGS) -mmacosx-version-min=11.0 -o $@ $(SRCS)
 
 dist-windows-amd64: $(ART_WINDOWS_AMD64)
 $(ART_WINDOWS_AMD64): $(SRCS) $(STAMP) | $(DIST)
