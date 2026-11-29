@@ -16,6 +16,10 @@ INFO X-API-Key: CorrectHorse7
 INFO DB_PASSWORD = s3cr3tPass99xyz
 run: API_TOKEN = "Xk7pQ2mZ9vLr4TbWc8NyH3sDf6GjA1eU"
 INFO retries = 3
+config.yml:3:X-API-Key = CorrectHorse7
+config.yml-3-X-API-Key = CorrectHorse7
+config.yml:3:X-API-Key: CorrectHorse7
+run --api-key=CorrectHorse7
 
 %% stdout
 /home/u/.codex/config.toml-58-UBIQUITI_API_KEY = "<redacted>"
@@ -31,3 +35,7 @@ INFO X-API-Key: <redacted>
 INFO DB_PASSWORD = <redacted>
 run: API_TOKEN = "<redacted>"
 INFO retries = 3
+config.yml:3:X-API-Key = <redacted>
+config.yml-3-X-API-Key = <redacted>
+config.yml:3:X-API-Key: <redacted>
+run --api-key=<redacted>

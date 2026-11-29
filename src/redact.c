@@ -1428,8 +1428,19 @@ static char *key_run(const char *s, size_t n) {
 
 static char *tail_key_run(const char *s, size_t n) {
 	size_t ks = n;
-	while (ks > 0 && (isalnum((unsigned char)s[ks - 1]) || s[ks - 1] == '_'))
+	while (ks > 0 && is_keychar((unsigned char)s[ks - 1]))
 		ks--;
+	for (size_t i = ks; i + 2 < n; i++) {
+		if (s[i] != '-' || !isdigit((unsigned char)s[i + 1]))
+			continue;
+		size_t j = i + 1;
+		while (j < n && isdigit((unsigned char)s[j]))
+			j++;
+		if (j < n && s[j] == '-')
+			ks = j + 1;
+	}
+	while (ks < n && !isalpha((unsigned char)s[ks]) && s[ks] != '_')
+		ks++;
 	return key_run(s + ks, n - ks);
 }
 
