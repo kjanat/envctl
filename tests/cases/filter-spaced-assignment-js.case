@@ -1,0 +1,13 @@
+%% args
+redact
+--no-env
+
+%% stdin
+const privateKey = "04220420" + seed;
+const privateKey="04220420" + seed;
+const privateKey = "synthetic-placeholder-not-a-key";
+
+%% stdout
+const privateKey = "<redacted>" + seed;
+const privateKey="<redacted>" + seed;
+const privateKey = "<redacted>";
