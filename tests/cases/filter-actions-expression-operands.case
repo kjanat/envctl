@@ -1,0 +1,17 @@
+%% args
+redact
+--no-env
+
+%% stdin
+token: ${{ secrets.X || ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 }}
+token: ${{ secrets.X || CorrectHorse7 }}
+token: ${{ secrets.X || github.token }}
+token: ${{ secrets.X || true }}
+token: ${{ toJSON(secrets.X) }}
+
+%% stdout
+token: <redacted>
+token: <redacted>
+token: ${{ secrets.X || github.token }}
+token: ${{ secrets.X || true }}
+token: ${{ toJSON(secrets.X) }}

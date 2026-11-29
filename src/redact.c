@@ -157,6 +157,11 @@ static int actions_context(const char *w, size_t n) {
 	return 0;
 }
 
+static int actions_expression_keyword(const char *w, size_t n) {
+	return (n == 4 && (memcmp(w, "true", 4) == 0 || memcmp(w, "null", 4) == 0)) ||
+	       (n == 5 && memcmp(w, "false", 5) == 0);
+}
+
 /* Length of a `${{ ... }}` expression that only combines context references,
  * such as `${{ secrets.TOKEN || github.token }}`. A literal, as in `${{ 12345678 }}`,
  * is the value itself, so an expression without a reference or with a number is 0. */
@@ -169,7 +174,14 @@ static size_t actions_expression(const char *b, size_t bn) {
 		unsigned char c = (unsigned char)b[i];
 		int wordch = isalnum(c) || (c && strchr("_-.*", c));
 		if (word && !wordch) {
-			context |= actions_context(b + word, i - word);
+			size_t next = i;
+			while (next < bn && (b[next] == ' ' || b[next] == '\t'))
+				next++;
+			if (actions_context(b + word, i - word))
+				context = 1;
+			else if (!(next < bn && b[next] == '(') &&
+			         !actions_expression_keyword(b + word, i - word))
+				return 0;
 			word = 0;
 		}
 		if (b[i] == '}' && b[i + 1] == '}')
