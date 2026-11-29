@@ -1,5 +1,7 @@
 # envctl
 
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/kjanat/envctl/badge)](https://scorecard.dev/viewer/?uri=github.com/kjanat/envctl)
+
 Edit one key in an env file without disturbing anything else, and keep secrets
 out of your terminal while you do it.
 
