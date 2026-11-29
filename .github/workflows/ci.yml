@@ -20,7 +20,7 @@ jobs:
       - run: run test
         env: { COMPLETIONS_SHELLS: "${{ runner.os == 'Windows' && 'bash' || 'bash zsh fish' }}" }
       - name: Test setup action
-        run: node --test tests/action.test.mjs
+        run: node --test tests/action.test.mjs tests/architecture.test.mjs
       - name: Install latest release
         id: setup
         uses: ./

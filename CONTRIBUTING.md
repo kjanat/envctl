@@ -116,10 +116,10 @@ shellcheck tests/*.sh install.sh    # https://github.com/koalaman/shellcheck
 
 CI runs `make test` on Linux, macOS, and Windows.
 
-The setup action has separate tests: `node --test tests/action.test.mjs`. CI
-also installs a published release through the action and checks that later steps
-can run it from `PATH`. A Windows ARM64 job builds the release artifact, checks
-its executable architecture, and runs it to verify its version.
+The setup action has separate tests: `node --test tests/*.test.mjs`. CI also
+installs a published release through the action and checks that later steps can
+run it from `PATH`. A Windows ARM64 job builds the release artifact, checks its
+executable architecture, and runs it to verify its version.
 
 ## Labels
 
