@@ -100,6 +100,29 @@ The final line names the shells it drove, so a green run says what it covered.
 It needs bash 4 for `mapfile` and associative arrays; macOS ships 3.2, so CI
 installs a newer one there.
 
+### Fuzzing
+
+[`fuzz/`] holds two libFuzzer targets. `redact_fuzzer` feeds its input through
+`envctl redact FILE < FILE`. `envfile_fuzzer` reads a key line, a value line and
+an env file, and aborts when `set` followed by a read does not return the value.
+[ClusterFuzzLite] runs both with ASan and UBSan for five minutes on every pull
+request that touches `src/` or `fuzz/`, and for an hour every night on `master`.
+The cases in `tests/cases/` seed the corpus.
+
+To fuzz locally with clang:
+
+```sh
+clang -g -O1 -std=c11 -Isrc -DENVCTL_VERSION='"fuzz"' \
+	-fsanitize=fuzzer,address,undefined $(ls src/*.c | grep -v main.c) \
+	fuzz/redact_fuzzer.c -o redact_fuzzer
+./redact_fuzzer -max_total_time=60 "$(mktemp -d)" tests/cases
+```
+
+libFuzzer writes new inputs into the first directory and only reads the rest.
+
+A crash writes `crash-<sha1>`; rerun `./redact_fuzzer crash-<sha1>` to reproduce
+it, and add the input as a case in `tests/cases/` with the fix.
+
 ## Format and lint
 
 ```sh
@@ -163,6 +186,8 @@ with an ARM64 CPU can still have an x64 compiler on its default `PATH`.
 [`tests/completions.sh`]: tests/completions.sh
 [`tests/cases/`]: tests/cases/
 [`tests/fixtures/`]: tests/fixtures/
+[`fuzz/`]: fuzz/
+[ClusterFuzzLite]: https://google.github.io/clusterfuzzlite/
 [SECURITY.md]: SECURITY.md#reporting
 
 <!-- [`.clang-format`]: .clang-format -->
