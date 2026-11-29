@@ -950,8 +950,19 @@ static int embedded_secret_token(const char *b, size_t bn) {
 	return 0;
 }
 
+static int is_redaction_marker(const char *b, size_t bn) {
+	static const char *const markers[] = {"<redacted>", "<redacted:credentials>",
+	                                      "<redacted:private-key>"};
+	for (size_t i = 0; i < sizeof markers / sizeof *markers; i++)
+		if (bn == strlen(markers[i]) && !memcmp(b, markers[i], bn))
+			return 1;
+	return 0;
+}
+
 static int should_mask_body(const char *key, const char *b, size_t bn, int deep) {
 	if (bn && actions_expression(b, bn) == bn)
+		return 0;
+	if (is_redaction_marker(b, bn))
 		return 0;
 	if (private_key_material(b, bn))
 		return 1;
@@ -1619,6 +1630,25 @@ static void mask_tokens(const char *in, size_t inlen, char **out, size_t *outcap
 						p = inlen;
 						continue;
 					}
+				}
+			}
+			if (pend && in[p] == '<') {
+				size_t ae = p + 1;
+				while (ae < inlen && in[ae] != '>' && !isspace((unsigned char)in[ae]))
+					ae++;
+				if (ae < inlen && in[ae] == '>' && ae > p + 1) {
+					size_t an = ae + 1 - p;
+					if (keyed_mask(pend, in + p, an)) {
+						const char *tok = redact_token_n(in + p, an);
+						buf_put(out, outcap, len, tok, strlen(tok));
+					} else {
+						buf_put(out, outcap, len, in + p, an);
+					}
+					p = ae + 1;
+					free(pend);
+					pend = NULL;
+					scheme = 0;
+					continue;
 				}
 			}
 			buf_put(out, outcap, len, in + p, 1);
