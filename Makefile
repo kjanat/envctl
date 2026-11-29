@@ -173,7 +173,7 @@ install: $(BIN)
 	esac
 
 fmt format:
-	dprint fmt
+	npx -y @kjanat/fmt
 
 clean:
 	rm -f "envctl" "envctl.exe" $(OBJS) $(DEPS)
