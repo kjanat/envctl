@@ -1,0 +1,27 @@
+%% args
+redact
+--no-env
+
+%% stdin
+          token: ""
+      - name: next
+        run: echo "hi"
+- token: ""
+after one
+env: { TOKEN: "", B: "x" }
+- password: ''
+after two
+echo token: "" done
+after three
+
+%% stdout
+          token: ""
+      - name: next
+        run: echo "hi"
+- token: ""
+after one
+env: { TOKEN: "", B: "x" }
+- password: ''
+after two
+echo token: "" done
+after three

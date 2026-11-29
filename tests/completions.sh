@@ -28,6 +28,8 @@ bin=${1:-}
 }
 readonly bin
 
+exec </dev/null
+
 work=$(mktemp -d) || exit 2
 trap 'rm -rf "${work}"' EXIT INT TERM
 

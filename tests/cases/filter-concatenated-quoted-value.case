@@ -1,0 +1,17 @@
+%% args
+redact
+--no-env
+
+%% stdin
+- run: PASSWORD=""Secr3tPass ./deploy
+- run: PASSWORD="ab"Secr3tPass ./deploy
+- run: PASSWORD=''Secr3tPass ./deploy
+- run: PASSWORD="" ./deploy
+x token: "abc".
+
+%% stdout
+- run: PASSWORD=<redacted> ./deploy
+- run: PASSWORD=<redacted> ./deploy
+- run: PASSWORD=<redacted> ./deploy
+- run: PASSWORD="" ./deploy
+x token: "<redacted>".

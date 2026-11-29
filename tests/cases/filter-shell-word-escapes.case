@@ -1,0 +1,21 @@
+%% args
+redact
+--no-env
+
+%% stdin
+- run: PASSWORD=""!CorrectHorse7 ./deploy
+- run: PASSWORD="ab"!CorrectHorse7 ./deploy
+- run: PASSWORD=""x\ CorrectHorse7 ./deploy
+- run: PASSWORD="a\"b"CorrectHorse7 ./deploy
+- run: PASSWORD=x\ CorrectHorse7 ./deploy
+x token: "abc".
+x token: "abc"! next
+
+%% stdout
+- run: PASSWORD=<redacted> ./deploy
+- run: PASSWORD=<redacted> ./deploy
+- run: PASSWORD=<redacted> ./deploy
+- run: PASSWORD=<redacted> ./deploy
+- run: PASSWORD=<redacted> ./deploy
+x token: "<redacted>".
+x token: "<redacted>"! next

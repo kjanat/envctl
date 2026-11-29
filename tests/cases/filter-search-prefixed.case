@@ -1,0 +1,41 @@
+%% args
+redact
+--no-env
+
+%% stdin
+/home/u/.codex/config.toml-58-UBIQUITI_API_KEY = "Xk7pQ2mZ9vLr4TbWc8NyH3sDf6GjA1eU"
+/home/u/.codex/config.toml:58:UBIQUITI_API_KEY = "Xk7pQ2mZ9vLr4TbWc8NyH3sDf6GjA1eU"
+/home/u/.codex/config.toml:58:7:UBIQUITI_API_KEY = "Xk7pQ2mZ9vLr4TbWc8NyH3sDf6GjA1eU"
+58:UBIQUITI_API_KEY = "Xk7pQ2mZ9vLr4TbWc8NyH3sDf6GjA1eU"
+config.toml:UBIQUITI_API_KEY = Xk7pQ2mZ9vLr4TbWc8NyH3sDf6GjA1eU
+config.yml:3:api_key: Xk7pQ2mZ9vLr4TbWc8NyH3sDf6GjA1eU
+deploy.env:3:API_KEY=Xk7pQ2mZ9vLr4TbWc8NyH3sDf6GjA1eU
+config.toml-59-region = "us-west-2"
+src/main.rs-12-    let timeout = 30;
+INFO X-API-Key: CorrectHorse7
+INFO DB_PASSWORD = s3cr3tPass99xyz
+run: API_TOKEN = "Xk7pQ2mZ9vLr4TbWc8NyH3sDf6GjA1eU"
+INFO retries = 3
+config.yml:3:X-API-Key = CorrectHorse7
+config.yml-3-X-API-Key = CorrectHorse7
+config.yml:3:X-API-Key: CorrectHorse7
+run --api-key=CorrectHorse7
+
+%% stdout
+/home/u/.codex/config.toml-58-UBIQUITI_API_KEY = "<redacted>"
+/home/u/.codex/config.toml:58:UBIQUITI_API_KEY = "<redacted>"
+/home/u/.codex/config.toml:58:7:UBIQUITI_API_KEY = "<redacted>"
+58:UBIQUITI_API_KEY = "<redacted>"
+config.toml:UBIQUITI_API_KEY = <redacted>
+config.yml:3:api_key: <redacted>
+deploy.env:3:API_KEY=<redacted>
+config.toml-59-region = "us-west-2"
+src/main.rs-12-    let timeout = 30;
+INFO X-API-Key: <redacted>
+INFO DB_PASSWORD = <redacted>
+run: API_TOKEN = "<redacted>"
+INFO retries = 3
+config.yml:3:X-API-Key = <redacted>
+config.yml-3-X-API-Key = <redacted>
+config.yml:3:X-API-Key: <redacted>
+run --api-key=<redacted>

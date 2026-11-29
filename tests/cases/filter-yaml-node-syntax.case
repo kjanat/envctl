@@ -1,0 +1,84 @@
+%% args
+redact
+--no-env
+
+%% stdin
+secret: &ubiquiti Xk7pQ2mZ9vLr4TbWc8NyH3sDf6GjA1eU
+- secret: &ubiquiti Xk7pQ2mZ9vLr4TbWc8NyH3sDf6GjA1eU
+  - secret: &ubiquiti Xk7pQ2mZ9vLr4TbWc8NyH3sDf6GjA1eU
+x: {secret: &ubiquiti Xk7pQ2mZ9vLr4TbWc8NyH3sDf6GjA1eU}
+c.yml-3-  secret: &ubiquiti Xk7pQ2mZ9vLr4TbWc8NyH3sDf6GjA1eU
+key: &k Xk7pQ2mZ9vLr4TbWc8NyH3sDf6GjA1eU
+secret: !!str Xk7pQ2mZ9vLr4TbWc8NyH3sDf6GjA1eU
+- secret: &a !!str Xk7pQ2mZ9vLr4TbWc8NyH3sDf6GjA1eU
+other: *ubiquiti
+block: |
+  secret: |
+    Xk7pQ2mZ9vLr4TbWc8NyH3sDf6GjA1eU
+
+    Wm3pQ8zK2vLr9TbXc4NyH7sDf1GjA6eY
+  region: us-west-2
+folded:
+  - api_key: &a >-
+      Xk7pQ2mZ9vLr4TbWc8NyH3sDf6GjA1eU
+  - name: next
+anchored:
+  secret: &ubiquiti
+    Xk7pQ2mZ9vLr4TbWc8NyH3sDf6GjA1eU
+  region: us-west-2
+secrets:
+  db_password:
+    file: ./db_password.txt
+  token:
+    external: true
+private_key: |
+  -----BEGIN PRIVATE KEY-----
+  MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7
+  -----END PRIVATE KEY-----
+name: &anchor
+"api_key": |  # rotated
+  Xk7pQ2mZ9vLr4TbWc8NyH3sDf6GjA1eU
+token: |
+  ${{ secrets.X }}
+secret:x
+"unterminated: Xk7pQ2mZ9vLr4TbWc8NyH3sDf6GjA1eU
+done: true
+
+%% stdout
+secret: &ubiquiti <redacted>
+- secret: &ubiquiti <redacted>
+  - secret: &ubiquiti <redacted>
+x: {secret: &ubiquiti <redacted>}
+c.yml-3-  secret: &ubiquiti <redacted>
+key: &k <redacted>
+secret: !!str <redacted>
+- secret: &a !!str <redacted>
+other: *ubiquiti
+block: |
+  secret: |
+    <redacted>
+
+  region: us-west-2
+folded:
+  - api_key: &a >-
+      <redacted>
+  - name: next
+anchored:
+  secret: <redacted>
+    <redacted>
+  region: us-west-2
+secrets:
+  db_password:
+    file: ./db_password.txt
+  token:
+    external: true
+private_key: |
+  <redacted:private-key>
+name: &anchor
+"api_key": |  # rotated
+  <redacted>
+token: |
+  ${{ secrets.X }}
+secret:x
+"unterminated: Xk7pQ2mZ9vLr4TbWc8NyH3sDf6GjA1eU
+done: true

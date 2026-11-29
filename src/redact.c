@@ -143,6 +143,79 @@ static int mem_prefix_ci(const char *h, size_t hn, const char *pfx) {
 	return 1;
 }
 
+static int actions_context(const char *w, size_t n) {
+	static const char *const names[] = {"github", "env",   "vars",  "secrets",
+	                                    "inputs", "steps", "needs", "matrix",
+	                                    "runner", "job",   "jobs",  "strategy"};
+	size_t k = 0;
+	while (k < n && w[k] != '.' && w[k] != '*')
+		k++;
+	for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+		if (strlen(names[i]) == k && mem_prefix_ci(w, k, names[i]))
+			return 1;
+	}
+	return 0;
+}
+
+static int actions_expression_keyword(const char *w, size_t n) {
+	return (n == 4 && (memcmp(w, "true", 4) == 0 || memcmp(w, "null", 4) == 0)) ||
+	       (n == 5 && memcmp(w, "false", 5) == 0);
+}
+
+/* Length of a `${{ ... }}` expression that only combines context references,
+ * such as `${{ secrets.TOKEN || github.token }}`. A literal, as in `${{ 12345678 }}`,
+ * is the value itself, so an expression without a reference or with a number is 0. */
+static size_t actions_expression(const char *b, size_t bn) {
+	if (!mem_prefix(b, bn, "${{"))
+		return 0;
+	int context = 0;
+	size_t word = 0;
+	for (size_t i = 3; i + 1 < bn; i++) {
+		unsigned char c = (unsigned char)b[i];
+		int wordch = isalnum(c) || (c && strchr("_-.*", c));
+		if (word && !wordch) {
+			size_t next = i;
+			while (next < bn && (b[next] == ' ' || b[next] == '\t'))
+				next++;
+			if (actions_context(b + word, i - word))
+				context = 1;
+			else if (!(next < bn && b[next] == '(') &&
+			         !actions_expression_keyword(b + word, i - word))
+				return 0;
+			word = 0;
+		}
+		if (b[i] == '}' && b[i + 1] == '}')
+			return context ? i + 2 : 0;
+		if (wordch) {
+			if (!word && isdigit(c))
+				return 0;
+			if (!word)
+				word = i;
+		} else if (!c || !strchr(" \t|&!()[],=<>", c)) {
+			return 0;
+		}
+	}
+	return 0;
+}
+
+static size_t actions_expression_filling_whole_value(const char *b, size_t bn) {
+	size_t x = actions_expression(b, bn);
+	if (!x || x == bn)
+		return x;
+	unsigned char c = (unsigned char)b[x];
+	if (c == ',' || c == '&') {
+		size_t j = x + 1;
+		unsigned char after = j < bn ? (unsigned char)b[j] : 0;
+		if (!after || isspace(after) || (c == '&' && after == '&'))
+			return x;
+		while (c == '&' && j < bn &&
+		       (isalnum((unsigned char)b[j]) || (b[j] && strchr("_-.[]", b[j]))))
+			j++;
+		return c == '&' && j > x + 1 && j < bn && b[j] == '=' ? x : 0;
+	}
+	return isspace(c) || strchr(";#\"'`)]}>", c) ? x : 0;
+}
+
 static int pathish_key_suffix(const char *k) {
 	return final_segment_ci(k, "FILE") || final_segment_ci(k, "PATH") ||
 	       final_segment_ci(k, "ENDPOINT") || final_segment_ci(k, "NAME") ||
@@ -325,7 +398,7 @@ static int is_credentialed_url(const char *b, size_t bn) {
 	}
 	const char *end = b + bn;
 	const char *at = NULL;
-	int colon = 0;
+	const char *colon = NULL;
 	for (const char *p = userinfo; p < end; p++) {
 		if (*p == '/')
 			break;
@@ -333,11 +406,15 @@ static int is_credentialed_url(const char *b, size_t bn) {
 			at = p;
 			break;
 		}
-		if (*p == ':')
-			colon = 1;
+		if (*p == ':' && !colon)
+			colon = p;
 	}
 	if (!at || at == userinfo)
 		return 0;
+	const char *secret_part = colon ? colon + 1 : userinfo;
+	size_t secret_len = (size_t)(at - secret_part);
+	if (secret_len && actions_expression(secret_part, secret_len) == secret_len)
+		return colon && should_mask_token(userinfo, (size_t)(colon - userinfo));
 	if (colon)
 		return schemed || relative || go_dsn_host(b, bn, at);
 	/* Token-as-username: git remotes print PAT-embedded URLs this way. A real
@@ -667,7 +744,8 @@ static int url_sensitive_param(const char *b, size_t bn) {
 					continue;
 				if (strlen(names[i].name) != nn || !mem_prefix_ci(b + start, nn, names[i].name))
 					continue;
-				if (vn >= 8 && !is_trivial_value(b + eq + 1, vn))
+				if (vn >= 8 && !is_trivial_value(b + eq + 1, vn) &&
+				    !actions_expression_filling_whole_value(b + eq + 1, vn))
 					return 1;
 				break;
 			}
@@ -684,7 +762,7 @@ static int conn_string_at(const char *b, size_t bn, size_t i) {
 	for (int n = 0; names[n]; n++) {
 		size_t ln = strlen(names[n]);
 		if (mem_prefix_ci(b + i, bn - i, names[n]) && i + ln < bn)
-			return 1;
+			return !actions_expression_filling_whole_value(b + i + ln, bn - i - ln);
 	}
 	return 0;
 }
@@ -868,8 +946,10 @@ const char *value_body(const char *raw, size_t *len) {
 }
 
 static int is_text_delim(unsigned char c);
+static size_t end_of_text_joined_to_value(const char *in, size_t n, size_t i);
 static int is_keychar(unsigned char c);
 static char *key_run(const char *s, size_t n);
+static char *tail_key_run(const char *s, size_t n);
 static int should_mask_body(const char *key, const char *b, size_t bn, int deep);
 
 static size_t assign_split(const char *b, size_t bn, char **key) {
@@ -879,10 +959,7 @@ static size_t assign_split(const char *b, size_t bn, char **key) {
 		eq++;
 	if (eq == bn || eq + 1 == bn)
 		return 0;
-	size_t ks = eq;
-	while (ks > 0 && (isalnum((unsigned char)b[ks - 1]) || b[ks - 1] == '_'))
-		ks--;
-	*key = key_run(b + ks, eq - ks);
+	*key = tail_key_run(b, eq);
 	return *key ? eq + 1 : 0;
 }
 
@@ -891,6 +968,10 @@ static int assigned_secret(const char *b, size_t bn) {
 	size_t vs = assign_split(b, bn, &key);
 	if (!key)
 		return 0;
+	if (actions_expression_filling_whole_value(b + vs, bn - vs)) {
+		free(key);
+		return 0;
+	}
 	int hit = should_mask_body(key, b + vs, bn - vs, 0);
 	free(key);
 	return hit;
@@ -901,7 +982,12 @@ static int embedded_secret_token(const char *b, size_t bn) {
 	while (p < bn) {
 		while (p < bn && is_text_delim((unsigned char)b[p]))
 			p++;
-		size_t s = p;
+		size_t s = p, trim_floor = p;
+		size_t xn = actions_expression(b + s, bn - s);
+		if (xn) {
+			p = s + xn;
+			continue;
+		}
 		if (p < bn && b[p] == '$') {
 			size_t ce = crypt_span_end(b, bn, s);
 			if (ce && ce - s < bn)
@@ -909,8 +995,21 @@ static int embedded_secret_token(const char *b, size_t bn) {
 		}
 		while (p < bn && !is_text_delim((unsigned char)b[p]))
 			p++;
+		const char *eqp = memchr(b + s, '=', p - s);
+		if (eqp) {
+			size_t vs = (size_t)(eqp - b) + 1;
+			size_t vx = actions_expression(b + vs, bn - vs);
+			if (vx && actions_expression_filling_whole_value(b + vs, bn - vs)) {
+				p = vs + vx;
+				continue;
+			}
+			if (vx) {
+				trim_floor = vs + vx;
+				p = end_of_text_joined_to_value(b, bn, trim_floor);
+			}
+		}
 		size_t te = p;
-		while (te > s && strchr(".,;:)]}\"'", b[te - 1]))
+		while (te > trim_floor && strchr(".,;:)]}\"'", b[te - 1]))
 			te--;
 		if (te > s && (size_t)(te - s) < bn &&
 		    (should_mask_token(b + s, te - s) || assigned_secret(b + s, te - s)))
@@ -919,7 +1018,20 @@ static int embedded_secret_token(const char *b, size_t bn) {
 	return 0;
 }
 
+static int is_redaction_marker(const char *b, size_t bn) {
+	static const char *const markers[] = {"<redacted>", "<redacted:credentials>",
+	                                      "<redacted:private-key>"};
+	for (size_t i = 0; i < sizeof markers / sizeof *markers; i++)
+		if (bn == strlen(markers[i]) && !memcmp(b, markers[i], bn))
+			return 1;
+	return 0;
+}
+
 static int should_mask_body(const char *key, const char *b, size_t bn, int deep) {
+	if (bn && actions_expression(b, bn) == bn)
+		return 0;
+	if (is_redaction_marker(b, bn))
+		return 0;
 	if (private_key_material(b, bn))
 		return 1;
 	if (known_token_prefix(b, bn) || aws_access_key_shape(b, bn))
@@ -1128,6 +1240,36 @@ static int is_text_delim(unsigned char c) {
 
 static int is_keychar(unsigned char c) { return isalnum(c) || c == '_' || c == '-'; }
 
+static size_t end_of_text_joined_to_value(const char *in, size_t n, size_t i) {
+	while (i < n) {
+		unsigned char c = (unsigned char)in[i];
+		if (c == '\\' && i + 1 < n) {
+			i += 2;
+		} else if (c == ',' && i + 1 < n && !is_text_delim((unsigned char)in[i + 1])) {
+			size_t j = i + 1;
+			while (j < n && !is_text_delim((unsigned char)in[j]))
+				j++;
+			if (in[j - 1] == ':')
+				break;
+			i = j;
+		} else if (is_text_delim(c)) {
+			break;
+		} else {
+			i++;
+		}
+	}
+	return i;
+}
+
+static int escaped_blank_at(const char *in, size_t s, size_t p) {
+	return p > s && in[p - 1] == '\\' && (in[p] == ' ' || in[p] == '\t');
+}
+
+static int query_value_continues_past_comma(const char *in, size_t n, size_t s, size_t p) {
+	return p + 1 < n && in[p] == ',' && !is_text_delim((unsigned char)in[p + 1]) &&
+	       memchr(in + s, '?', p - s) && memchr(in + s, '=', p - s);
+}
+
 static size_t lead_ws_n(const char *in, size_t n) {
 	size_t i = 0;
 	while (i < n && (in[i] == ' ' || in[i] == '\t'))
@@ -1215,6 +1357,58 @@ static const char *unescaped_quote(const char *s, size_t n, char quote, int *bac
 	return NULL;
 }
 
+static int yaml_node_value_follows_property(const char *in, size_t n, size_t i) {
+	i += lead_ws_n(in + i, n - i);
+	return i < n && in[i] && !strchr("#}],\r\n", in[i]);
+}
+
+static size_t yaml_properties_end(const char *in, size_t n, size_t i) {
+	while (i < n && (in[i] == '&' || in[i] == '!')) {
+		size_t j = i;
+		while (j < n && in[j] != ' ' && in[j] != '\t')
+			j++;
+		if (!yaml_node_value_follows_property(in, n, j))
+			return i;
+		i = j + lead_ws_n(in + j, n - j);
+	}
+	return i;
+}
+
+static size_t search_result_prefix_end(const char *in, size_t n) {
+	size_t i = 0;
+	while (i < n && in[i] != ' ' && in[i] != '\t')
+		i++;
+	if (i < 3 || (in[i - 1] != '-' && in[i - 1] != ':'))
+		return 0;
+	size_t d = i - 1;
+	while (d > 0 && isdigit((unsigned char)in[d - 1]))
+		d--;
+	return d < i - 1 && d > 0 && in[d - 1] == in[i - 1] ? i : 0;
+}
+
+static int token_starts_yaml_mapping_key(const char *in, size_t key_start) {
+	size_t i = search_result_prefix_end(in, key_start);
+	for (;;) {
+		i += lead_ws_n(in + i, key_start - i);
+		if (i + 1 < key_start && (in[i] == '-' || in[i] == '?') &&
+		    (in[i + 1] == ' ' || in[i + 1] == '\t')) {
+			i++;
+			continue;
+		}
+		break;
+	}
+	if (i == key_start)
+		return 1;
+	size_t k = i;
+	while (k < key_start && is_keychar((unsigned char)in[k]))
+		k++;
+	if (k == i || k >= key_start || in[k] != ':')
+		return 0;
+	k++;
+	k += lead_ws_n(in + k, key_start - k);
+	return k < key_start && (in[k] == '{' || in[k] == '[');
+}
+
 static int mask_assignment(const char *in, size_t inlen, char **out, size_t *outcap, size_t *len,
                            ScanState *st) {
 	size_t i = lead_ws_n(in, inlen);
@@ -1261,6 +1455,8 @@ static int mask_assignment(const char *in, size_t inlen, char **out, size_t *out
 	size_t vs = i;
 	while (vs < inlen && (in[vs] == ' ' || in[vs] == '\t'))
 		vs++;
+	if (colon_separator)
+		vs = yaml_properties_end(in, inlen, vs);
 
 	size_t ve = inlen;
 	for (int trimmed = 1; trimmed && ve > vs;) {
@@ -1349,6 +1545,29 @@ static char *key_run(const char *s, size_t n) {
 		k[i] = s[i] == '-' ? '_' : s[i];
 	k[n] = '\0';
 	return k;
+}
+
+static char *tail_key_run(const char *s, size_t n) {
+	size_t ks = n;
+	while (ks > 0 && is_keychar((unsigned char)s[ks - 1]))
+		ks--;
+	for (size_t i = ks; i + 2 < n; i++) {
+		if (s[i] != '-' || !isdigit((unsigned char)s[i + 1]))
+			continue;
+		size_t j = i + 1;
+		while (j < n && isdigit((unsigned char)s[j]))
+			j++;
+		if (j < n && s[j] == '-')
+			ks = j + 1;
+	}
+	while (ks < n && !isalpha((unsigned char)s[ks]) && s[ks] != '_')
+		ks++;
+	return key_run(s + ks, n - ks);
+}
+
+static char *pending_key(const char *s, size_t n) {
+	char *k = key_run(s, n);
+	return k ? k : tail_key_run(s, n);
 }
 
 /* Whitespace then a lone '=', the separator mask_assignment already accepts. */
@@ -1498,11 +1717,46 @@ static int mask_json_pair(const char *in, size_t inlen, size_t *p, char **out, s
 	return 1;
 }
 
+static const char *closing_quote_after(const char *in, size_t n, size_t open) {
+	if (open + 1 >= n)
+		return NULL;
+	if (in[open] == '"')
+		return unescaped_quote(in + open + 1, n - open - 1, '"', NULL);
+	return memchr(in + open + 1, in[open], n - open - 1);
+}
+
+static size_t shell_word_end_after_closing_quote(const char *in, size_t n, size_t i) {
+	if (i >= n)
+		return i;
+	unsigned char first = (unsigned char)in[i];
+	int prose_punctuation = first == ':' || (first && strchr(".!?", first) &&
+	                                         (i + 1 >= n || isspace((unsigned char)in[i + 1])));
+	if (first != '"' && first != '\'' && (is_text_delim(first) || prose_punctuation))
+		return i;
+	while (i < n) {
+		unsigned char c = (unsigned char)in[i];
+		if (c == '\\' && i + 1 < n) {
+			i += 2;
+		} else if (c == '"' || c == '\'') {
+			const char *cl = closing_quote_after(in, n, i);
+			if (!cl)
+				break;
+			i = (size_t)(cl - in) + 1;
+		} else if (isspace(c) || strchr(",;|&)]}<>`", c)) {
+			break;
+		} else {
+			i++;
+		}
+	}
+	return i;
+}
+
 static void mask_tokens(const char *in, size_t inlen, char **out, size_t *outcap, size_t *len,
                         ScanState *st) {
 	size_t p = 0;
 	size_t scheme = 0;
 	char *pend = NULL;
+	int pend_is_yaml_mapping_key = 0;
 
 	while (p < inlen) {
 		if (mask_json_pair(in, inlen, &p, out, outcap, len)) {
@@ -1514,10 +1768,33 @@ static void mask_tokens(const char *in, size_t inlen, char **out, size_t *outcap
 		if (is_text_delim((unsigned char)in[p])) {
 			if (pend && (in[p] == '"' || in[p] == '\'')) {
 				char qc = in[p];
-				const char *cl = p + 1 < inlen ? memchr(in + p + 1, qc, inlen - p - 1) : NULL;
+				const char *cl = closing_quote_after(in, inlen, p);
 				if (cl) {
 					size_t is = p + 1, ie = (size_t)(cl - in);
-					if (ie > is && keyed_mask(pend, in + is, ie - is)) {
+					size_t we = shell_word_end_after_closing_quote(in, inlen, ie + 1);
+					if (we > ie + 1) {
+						size_t wn = we - p;
+						if (keyed_mask(pend, in + p, wn)) {
+							const char *tok = redact_token_n(in + p, wn);
+							buf_put(out, outcap, len, tok, strlen(tok));
+						} else {
+							buf_put(out, outcap, len, in + p, wn);
+						}
+						p = we;
+						free(pend);
+						pend = NULL;
+						scheme = 0;
+						continue;
+					}
+					if (ie == is) {
+						buf_put(out, outcap, len, in + p, 2);
+						p = ie + 1;
+						free(pend);
+						pend = NULL;
+						scheme = 0;
+						continue;
+					}
+					if (keyed_mask(pend, in + is, ie - is)) {
 						const char *tok = redact_token_n(in + is, ie - is);
 						buf_put(out, outcap, len, &qc, 1);
 						buf_put(out, outcap, len, tok, strlen(tok));
@@ -1549,14 +1826,66 @@ static void mask_tokens(const char *in, size_t inlen, char **out, size_t *outcap
 					}
 				}
 			}
+			if (pend && in[p] == '<') {
+				size_t ae = p + 1;
+				while (ae < inlen && in[ae] != '>' && !isspace((unsigned char)in[ae]))
+					ae++;
+				if (ae < inlen && in[ae] == '>' && ae > p + 1) {
+					ae = end_of_text_joined_to_value(in, inlen, ae + 1) - 1;
+					size_t an = ae + 1 - p;
+					if (keyed_mask(pend, in + p, an)) {
+						const char *tok = redact_token_n(in + p, an);
+						buf_put(out, outcap, len, tok, strlen(tok));
+					} else {
+						buf_put(out, outcap, len, in + p, an);
+					}
+					p = ae + 1;
+					free(pend);
+					pend = NULL;
+					scheme = 0;
+					continue;
+				}
+			}
 			buf_put(out, outcap, len, in + p, 1);
 			p++;
 			continue;
 		}
 
-		size_t s = p;
-		while (p < inlen && !is_text_delim((unsigned char)in[p]))
-			p++;
+		size_t xn = in[p] == '$' ? actions_expression(in + p, inlen - p) : 0;
+		if (xn && pend && !actions_expression_filling_whole_value(in + p, inlen - p)) {
+			size_t we = end_of_text_joined_to_value(in, inlen, p + xn);
+			if (keyed_mask(pend, in + p, we - p)) {
+				const char *tok = redact_token_n(in + p, we - p);
+				buf_put(out, outcap, len, tok, strlen(tok));
+			} else {
+				buf_put(out, outcap, len, in + p, we - p);
+			}
+			p = we;
+			free(pend);
+			pend = NULL;
+			scheme = 0;
+			continue;
+		}
+		if (xn) {
+			buf_put(out, outcap, len, in + p, xn);
+			p += xn;
+			free(pend);
+			pend = NULL;
+			scheme = 0;
+			continue;
+		}
+
+		size_t s = p, trim_floor = p;
+		while (p < inlen) {
+			size_t inner = in[p] == '$' ? actions_expression(in + p, inlen - p) : 0;
+			if (inner)
+				trim_floor = p += inner;
+			else if (!is_text_delim((unsigned char)in[p]) || escaped_blank_at(in, s, p) ||
+			         query_value_continues_past_comma(in, inlen, s, p))
+				p++;
+			else
+				break;
+		}
 		size_t e = p, te = e;
 		/* The comma after an argon2/scrypt parameter is a delimiter, so the
 		 * token walk stops mid-hash; give a crypt-looking token one chance
@@ -1573,7 +1902,7 @@ static void mask_tokens(const char *in, size_t inlen, char **out, size_t *outcap
 				continue;
 			}
 		}
-		while (te > s && strchr(".,;:)]}\"'", in[te - 1]))
+		while (te > trim_floor && strchr(".,;:)]}\"'", in[te - 1]))
 			te--;
 
 		size_t eq = s;
@@ -1582,10 +1911,48 @@ static void mask_tokens(const char *in, size_t inlen, char **out, size_t *outcap
 
 		char *key = eq < te ? key_run(in + s, eq - s) : NULL;
 		size_t ms = key ? eq + 1 : s;
+		size_t kx = eq < te && !should_mask_token(in + s, eq - s)
+		                ? actions_expression(in + eq + 1, inlen - eq - 1)
+		                : 0;
+		if (kx && !actions_expression_filling_whole_value(in + eq + 1, inlen - eq - 1)) {
+			size_t vs = eq + 1, we = end_of_text_joined_to_value(in, inlen, vs + kx);
+			char *value_key = key ? key : tail_key_run(in + s, eq - s);
+			size_t hs = value_key ? vs : s;
+			int hit = value_key ? keyed_mask(value_key, in + vs, we - vs)
+			                    : should_mask_token(in + s, we - s);
+			if (value_key != key)
+				free(value_key);
+			buf_put(out, outcap, len, in + s, hs - s);
+			if (hit) {
+				const char *tok = redact_token_n(in + hs, we - hs);
+				buf_put(out, outcap, len, tok, strlen(tok));
+			} else {
+				buf_put(out, outcap, len, in + hs, we - hs);
+			}
+			p = we;
+			free(key);
+			free(pend);
+			pend = NULL;
+			scheme = 0;
+			continue;
+		}
+		if (kx) {
+			buf_put(out, outcap, len, in + s, eq + 1 - s + kx);
+			p = eq + 1 + kx;
+			free(key);
+			free(pend);
+			pend = NULL;
+			scheme = 0;
+			continue;
+		}
 		const char *kn = key ? key : pend;
 		int bare = key && te == ms;
+		int separator = !key && pend && te - s == 1 && in[s] == '=';
+		int property_shaped = !key && pend && te - s > 1 && (in[s] == '&' || in[s] == '!') &&
+		                      yaml_node_value_follows_property(in, inlen, te);
+		int property = property_shaped && pend_is_yaml_mapping_key;
 
-		int keyed = kn && te > ms;
+		int keyed = kn && te > ms && !separator && !property;
 		int hit = keyed && keyed_mask(kn, in + ms, te - ms);
 		/* A parsed assignment whose value is a placeholder word stays plain
 		 * prose: without this, PASSWORD=changeme re-enters the shape
@@ -1627,21 +1994,25 @@ static void mask_tokens(const char *in, size_t inlen, char **out, size_t *outcap
 		int basic = eq_ci_n(in + s, te - s, "Basic");
 		scheme = !hit && (bearer || basic) ? (authz_ctx ? (basic ? 4 : 8) : 20) : 0;
 		char *next_pend = NULL;
+		int next_pend_is_yaml_mapping_key = 0;
 		if (!hit && bare) {
 			next_pend = key;
 			key = NULL;
 		} else if (!hit && !key && e == te + 1 && in[te] == ':') {
-			next_pend = key_run(in + s, te - s);
+			next_pend = pending_key(in + s, te - s);
+			next_pend_is_yaml_mapping_key = token_starts_yaml_mapping_key(in, s);
 		} else if (!hit && !key && spaced_eq_follows(in, inlen, e)) {
 			/* KEY = VALUE splits into three tokens, so the key has to outlive
 			 * the separator to reach the value it belongs to. */
-			next_pend = key_run(in + s, te - s);
-		} else if (!hit && te - s == 1 && in[s] == '=' && pend) {
+			next_pend = pending_key(in + s, te - s);
+		} else if ((!hit && separator) || property_shaped) {
 			next_pend = pend;
+			next_pend_is_yaml_mapping_key = pend_is_yaml_mapping_key;
 			pend = NULL;
 		}
 		free(pend);
 		pend = next_pend;
+		pend_is_yaml_mapping_key = next_pend_is_yaml_mapping_key;
 		free(key);
 	}
 
@@ -1945,11 +2316,115 @@ static void putty_mac(const char *in, size_t inlen, size_t w, char **out, size_t
 	st->putty_declared = 0;
 }
 
+static void yaml_reset(ScanState *st) {
+	free(st->yaml_key);
+	st->yaml_key = NULL;
+	st->yaml_indent = 0;
+	st->yaml_block = 0;
+	st->yaml_masked = 0;
+}
+
+static int yaml_value_key(const char *k) {
+	return paranoid || webhook_key_name(k) || strong_secret_key_name(k) || suspicious_key_name(k);
+}
+
+static size_t yaml_key_end(const char *in, size_t n, size_t i) {
+	if (i < n && (in[i] == '"' || in[i] == '\'')) {
+		const char *c = memchr(in + i + 1, in[i], n - i - 1);
+		return c ? (size_t)(c - in) + 1 : i;
+	}
+	while (i < n && (is_keychar((unsigned char)in[i]) || in[i] == '.'))
+		i++;
+	return i;
+}
+
+static int yaml_entry_line(const char *in, size_t n) {
+	if (n && in[0] == '-' && (n == 1 || in[1] == ' ' || in[1] == '\t'))
+		return 1;
+	size_t i = yaml_key_end(in, n, 0);
+	if (!i)
+		return 0;
+	i += lead_ws_n(in + i, n - i);
+	return i < n && in[i] == ':' && (i + 1 == n || in[i + 1] == ' ' || in[i + 1] == '\t');
+}
+
+static char *yaml_opener(const char *in, size_t n, size_t *col, int *block,
+                         int *property_may_be_value, size_t *comment_at) {
+	*comment_at = n;
+	while (n && (in[n - 1] == '\r' || in[n - 1] == ' ' || in[n - 1] == '\t'))
+		n--;
+	size_t i = lead_ws_n(in, n);
+	while (i + 1 < n && in[i] == '-' && (in[i + 1] == ' ' || in[i + 1] == '\t'))
+		i = i + 1 + lead_ws_n(in + i + 1, n - i - 1);
+	size_t ks = i;
+	int quoted = i < n && (in[i] == '"' || in[i] == '\'');
+	size_t ke = yaml_key_end(in, n, i);
+	if (ke == ks)
+		return NULL;
+	i = ke + lead_ws_n(in + ke, n - ke);
+	if (i >= n || in[i] != ':')
+		return NULL;
+	i++;
+	*block = 0;
+	*property_may_be_value = 0;
+	while (i < n) {
+		size_t w = lead_ws_n(in + i, n - i);
+		if (!w)
+			return NULL;
+		i += w;
+		if (in[i] == '#') {
+			*comment_at = i;
+			break;
+		}
+		if (in[i] == '&' || in[i] == '!') {
+			while (i < n && in[i] != ' ' && in[i] != '\t')
+				i++;
+			*property_may_be_value = !yaml_node_value_follows_property(in, n, i);
+		} else if (!*block && (in[i] == '|' || in[i] == '>')) {
+			*block = 1;
+			i++;
+			while (i < n && (in[i] == '-' || in[i] == '+' || isdigit((unsigned char)in[i])))
+				i++;
+		} else {
+			return NULL;
+		}
+	}
+	*col = ks;
+	return quoted ? key_run(in + ks + 1, ke - ks - 2) : key_run(in + ks, ke - ks);
+}
+
+static int yaml_continuation(const char *in, size_t inlen, char **out, size_t *outcap, size_t *len,
+                             ScanState *st) {
+	size_t w = lead_ws_n(in, inlen);
+	size_t e = inlen;
+	while (e > w && (in[e - 1] == '\r' || in[e - 1] == ' ' || in[e - 1] == '\t'))
+		e--;
+	if (e == w) {
+		buf_put(out, outcap, len, in, inlen);
+		return 1;
+	}
+	if (w <= st->yaml_indent || (!st->yaml_block && yaml_entry_line(in + w, e - w))) {
+		yaml_reset(st);
+		return 0;
+	}
+	if (st->yaml_masked)
+		return -1;
+	if (!keyed_mask(st->yaml_key, in + w, e - w))
+		return 0;
+	const char *tok = redact_token_n(in + w, e - w);
+	buf_put(out, outcap, len, in, w);
+	buf_put(out, outcap, len, tok, strlen(tok));
+	buf_put(out, outcap, len, in + e, inlen - e);
+	st->yaml_masked = 1;
+	return 1;
+}
+
 void scan_state_init(ScanState *st) { memset(st, 0, sizeof(*st)); }
 
 int scan_text_line(const char *in, size_t inlen, const char *eol, size_t eollen, char **out,
                    size_t *outcap, size_t *outlen, ScanState *st) {
 	size_t len = 0;
+	int yaml_content = 0;
 	*outlen = 0;
 
 	if (st->json_depth > 0) {
@@ -1978,6 +2453,8 @@ int scan_text_line(const char *in, size_t inlen, const char *eol, size_t eollen,
 		json_reset(st);
 		if (close < inlen)
 			scan_segments(in + close, inlen - close, out, outcap, &len, st, 1);
+		if (json_line_buffered(st, eol, eollen, out, outcap, &len))
+			goto emit;
 		goto done;
 	}
 
@@ -2021,6 +2498,15 @@ int scan_text_line(const char *in, size_t inlen, const char *eol, size_t eollen,
 		} else {
 			return 0;
 		}
+	}
+
+	if (st->yaml_key) {
+		int handled = yaml_continuation(in, inlen, out, outcap, &len, st);
+		if (handled < 0)
+			return 0;
+		if (handled)
+			goto done;
+		yaml_content = st->yaml_key != NULL;
 	}
 
 	size_t w = lead_ws_n(in, inlen);
@@ -2127,6 +2613,36 @@ int scan_text_line(const char *in, size_t inlen, const char *eol, size_t eollen,
 		goto done;
 	}
 
+	if (!yaml_content) {
+		size_t col = 0;
+		int block = 0;
+		int property_may_be_value = 0;
+		size_t comment_at = inlen;
+		char *key = yaml_opener(in, inlen, &col, &block, &property_may_be_value, &comment_at);
+		if (key && yaml_value_key(key)) {
+			yaml_reset(st);
+			st->yaml_key = key;
+			st->yaml_indent = col;
+			st->yaml_block = block;
+			if (property_may_be_value) {
+				scan_segments(in, inlen, out, outcap, &len, st, 1);
+			} else {
+				buf_put(out, outcap, &len, in, comment_at);
+				if (comment_at < inlen) {
+					/* A comment ends with its line: keep its quote, PEM and JSON state
+					 * from carrying into the lines after it. */
+					ScanState comment;
+					scan_state_init(&comment);
+					scan_segments(in + comment_at, inlen - comment_at, out, outcap, &len, &comment,
+					              0);
+					scan_state_free(&comment);
+				}
+			}
+			goto done;
+		}
+		free(key);
+	}
+
 	scan_segments(in, inlen, out, outcap, &len, st, 1);
 	if (json_line_buffered(st, eol, eollen, out, outcap, &len))
 		goto emit;
@@ -2157,6 +2673,7 @@ int scan_text_finish(char **out, size_t *outcap, size_t *outlen, ScanState *st) 
 }
 
 void scan_state_free(ScanState *st) {
+	yaml_reset(st);
 	free(st->json_buf);
 	st->json_buf = NULL;
 	st->json_cap = 0;

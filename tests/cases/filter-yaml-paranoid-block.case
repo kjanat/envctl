@@ -1,0 +1,14 @@
+%% args
+redact
+--no-env
+--paranoid
+
+%% stdin
+random: |
+  Xk7pQ2mZ9vLr4TbWc8NyH3sDf6GjA1eU
+plain: ok
+
+%% stdout
+random: |
+  <redacted>
+plain: ok

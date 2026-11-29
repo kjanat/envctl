@@ -1,0 +1,27 @@
+%% args
+redact
+--no-env
+
+%% stdin
+token: | # ghp_Xk7pQ2mZ9vLr4TbWc8NyH3sDf6GjA1eU
+  Xk7pQ2mZ9vLr4TbWc8NyH3sDf6GjA1eU
+token: # ghp_Xk7pQ2mZ9vLr4TbWc8NyH3sDf6GjA1eU
+token: | # plain note
+plain: ok
+token: | # PASSWORD="old
+  Secr3tPass
+region: us-west-2
+token: # {"note":
+region: eu-west-1
+
+%% stdout
+token: | # <redacted>
+  <redacted>
+token: # <redacted>
+token: | # plain note
+plain: ok
+token: | # PASSWORD="<redacted>"
+  <redacted>
+region: us-west-2
+token: # {"note":
+region: eu-west-1

@@ -112,6 +112,12 @@ JWT compact form needs its first two dotted segments to open with `ey`, the
 base64url of a JSON object. Three dotted segments is also what an identifier
 chain looks like, so a CI expression such as `steps.publish.outputs` survives.
 
+A GitHub Actions expression that only references contexts, such as `${{
+secrets.GITHUB_TOKEN }}`, `${{ github.token }}`, or `${{ secrets.APP_TOKEN ||
+github.token }}`, stays visible under any key. An expression holding a quoted
+literal, or followed by more text in the same value, is judged like any other
+value.
+
 Trivial values keep a value visible even under a strong secret name:
 `true`/`false`, `yes`/`no`, `on`/`off`, `read`/`write` (`id-token: write` is a
 permissions scope), `none`, `null`, `changeme`, log levels, `localhost`, and
@@ -148,6 +154,13 @@ it prints as a single token line and its continuation lines are never printed.
 Unmasked, `get` prints the whole value and `list --values` prints the first
 line.
 
+In filter mode, YAML anchors and tags (`&name`, `!!str`) before a value stay
+visible and the value after them is judged. An anchor or tag with no value after
+it on the line is judged as the value. A YAML block scalar (`key: |`, `key: >-`)
+or a key whose value starts on the next line is judged line by line under that
+key until the indentation returns. The first masked line prints as one token,
+and the rest of that value is dropped.
+
 ## Filter mode
 
 ```sh
@@ -166,7 +179,9 @@ carrying a key name, or on every line under `--paranoid`.
 
 An assignment parses with or without spaces around its separator, so
 `.aws/credentials` and other INI files that write `key = value` are covered, and
-the key stays attached to its value either way.
+the key stays attached to its value either way. Search output such as
+`config.toml:58:API_KEY = "..."` or `config.toml-58-API_KEY = "..."` keeps its
+key too.
 
 `--no-env` skips the env file entirely. `--env` uses the process environment's
 values as the literal mask set. Filter mode always redacts, so agent detection
