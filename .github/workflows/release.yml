@@ -61,10 +61,15 @@ jobs:
         with: { path: dist, merge-multiple: true }
       - name: Checksums
         run: make checksums
+      - name: SBOM
+        run: make sbom
       - name: Attest build provenance
         id: attest
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         with: { subject-path: dist/envctl-* }
+      - name: Attest SBOM
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with: { subject-path: dist/envctl-*, sbom-path: dist/envctl.spdx.json }
       - name: Add provenance verification to release notes
         env: { ATTESTATION_URL: "${{ steps.attest.outputs.attestation-url }}" }
         run: |
@@ -73,12 +78,14 @@ jobs:
             printf '\n\nAll binaries have a [build provenance attestation](%s).\n\n' "${ATTESTATION_URL}"
             printf 'Verify a downloaded binary with the GitHub CLI, substituting its filename:\n\n'
             printf '%s\n' '```sh' 'gh attestation verify ./envctl-linux-amd64 --owner kjanat --signer-workflow kjanat/envctl/.github/workflows/release.yml' '```'
+            printf '\nThe SPDX SBOM, envctl.spdx.json, is attested for the same binaries:\n\n'
+            printf '%s\n' '```sh' 'gh attestation verify ./envctl-linux-amd64 --owner kjanat --predicate-type https://spdx.dev/Document/v2.3' '```'
           } >> "${RUNNER_TEMP}/notes.md"
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3
         with:
           working_directory: dist
-          files: "envctl-*\nSHA256SUMS"
+          files: "envctl-*\nSHA256SUMS\nenvctl.spdx.json"
           body_path: ${{ runner.temp }}/notes.md
           generate_release_notes: true
           fail_on_unmatched_files: true

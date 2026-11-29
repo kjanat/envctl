@@ -37,6 +37,14 @@ chmod +x ~/.local/bin/envctl
 gh attestation verify ~/.local/bin/envctl --repo kjanat/envctl
 ```
 
+Each release also carries `envctl.spdx.json`, an SPDX 2.3 SBOM with every
+binary's checksums, attested for the same binaries:
+
+```sh
+gh attestation verify ~/.local/bin/envctl --repo kjanat/envctl \
+	--predicate-type https://spdx.dev/Document/v2.3
+```
+
 From source, with any C11 compiler:
 
 ```sh

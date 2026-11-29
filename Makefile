@@ -62,7 +62,7 @@ MAKEFLAGS += -j$(NPROCS)
 
 .PHONY: all clean install fmt format test man FORCE
 .PHONY: dist-linux-amd64 dist-linux-arm64 dist-darwin-amd64 dist-darwin-arm64
-.PHONY: dist-windows-amd64 dist-windows-arm64 checksums
+.PHONY: dist-windows-amd64 dist-windows-arm64 checksums sbom
 .PHONY: dist-freebsd-amd64 dist-freebsd-arm64
 
 all: $(BIN)
@@ -155,6 +155,9 @@ $(ART_WINDOWS_ARM64): $(SRCS) $(STAMP) | $(DIST)
 
 checksums:
 	@cd $(DIST) && sha256sum envctl-* > SHA256SUMS && cat SHA256SUMS
+
+sbom:
+	@node .github/sbom.mjs $(DIST)
 
 install: $(BIN)
 	mkdir -p "$(call slash,$(PREFIX))/bin"
