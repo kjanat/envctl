@@ -1,9 +1,9 @@
 #!/usr/bin/env node
+import { verifyArchitecture } from "#github/architecture.mjs";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import process from "node:process";
-import { verifyArchitecture } from "./architecture.mjs";
 
 const file = resolve(process.argv[2]);
 const expectedVersion = process.argv[3] || process.env.GITHUB_REF_NAME;

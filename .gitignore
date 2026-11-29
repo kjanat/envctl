@@ -1,5 +1,6 @@
 # Build artifacts (`make` compiles src/*.c).
 /package-lock.json
+/bun.lock
 /envctl
 /envctl.exe
 /gen/man
@@ -17,3 +18,4 @@
 !/.env.test
 !/src/**/*.h
 !/src/**/*.c
+/kprint.schema.json

@@ -1600,7 +1600,7 @@ static void mask_tokens(const char *in, size_t inlen, char **out, size_t *outcap
 			hit =
 			    te > s &&
 			    ((keyed ? token_shape_secret(in + s, te - s) : should_mask_token(in + s, te - s)) ||
-			     (scheme && authz_run(in + s, te - s, scheme)));
+				 (scheme && authz_run(in + s, te - s, scheme)));
 		}
 		if (!hit && !key && te > s) {
 			char *tail;

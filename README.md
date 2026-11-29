@@ -32,7 +32,7 @@ Prefer to pick the asset yourself? [GitHub Releases] carries `linux-amd64`,
 
 ```sh
 gh release download -R kjanat/envctl \
-  --pattern envctl-linux-amd64 --output ~/.local/bin/envctl
+	--pattern envctl-linux-amd64 --output ~/.local/bin/envctl
 chmod +x ~/.local/bin/envctl
 gh attestation verify ~/.local/bin/envctl --repo kjanat/envctl
 ```

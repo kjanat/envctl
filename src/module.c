@@ -14,38 +14,38 @@ typedef struct {
 
 static const CmdletMap cmdlets[] = {
     {CMD_GET, "Get-EnvctlValue", NULL,
-     "\t.PARAMETER Key\n\tThe key to read.\n"
-     "\t.PARAMETER File\n\tThe env file; ./.env when omitted.\n"
-     "\t.PARAMETER Environment\n\tRead the process environment instead of a file.\n",
-     "Get-EnvctlValue -Key DATABASE_URL -File .env"},
+	 "\t.PARAMETER Key\n\tThe key to read.\n"
+	 "\t.PARAMETER File\n\tThe env file; ./.env when omitted.\n"
+	 "\t.PARAMETER Environment\n\tRead the process environment instead of a file.\n",
+	 "Get-EnvctlValue -Key DATABASE_URL -File .env"},
     {CMD_SET, "Set-EnvctlValue", "set $Key",
-     "\t.PARAMETER Key\n\tThe key to set or replace.\n"
-     "\t.PARAMETER Value\n\tThe literal value; empty when omitted.\n"
-     "\t.PARAMETER File\n\tThe env file; ./.env when omitted.\n",
-     "Set-EnvctlValue -Key DEBUG -Value true -WhatIf"},
+	 "\t.PARAMETER Key\n\tThe key to set or replace.\n"
+	 "\t.PARAMETER Value\n\tThe literal value; empty when omitted.\n"
+	 "\t.PARAMETER File\n\tThe env file; ./.env when omitted.\n",
+	 "Set-EnvctlValue -Key DEBUG -Value true -WhatIf"},
     {CMD_DISABLE, "Disable-EnvctlKey", "disable $Key",
-     "\t.PARAMETER Key\n\tThe key to comment out.\n"
-     "\t.PARAMETER File\n\tThe env file; ./.env when omitted.\n",
-     "Disable-EnvctlKey -Key DEBUG"},
+	 "\t.PARAMETER Key\n\tThe key to comment out.\n"
+	 "\t.PARAMETER File\n\tThe env file; ./.env when omitted.\n",
+	 "Disable-EnvctlKey -Key DEBUG"},
     {CMD_ENABLE, "Enable-EnvctlKey", "enable $Key",
-     "\t.PARAMETER Key\n\tThe key to uncomment.\n"
-     "\t.PARAMETER File\n\tThe env file; ./.env when omitted.\n",
-     "Enable-EnvctlKey -Key DEBUG"},
+	 "\t.PARAMETER Key\n\tThe key to uncomment.\n"
+	 "\t.PARAMETER File\n\tThe env file; ./.env when omitted.\n",
+	 "Enable-EnvctlKey -Key DEBUG"},
     {CMD_DELETE, "Remove-EnvctlKey", "delete $Key",
-     "\t.PARAMETER Key\n\tThe key to remove, active and commented.\n"
-     "\t.PARAMETER File\n\tThe env file; ./.env when omitted.\n",
-     "Remove-EnvctlKey -Key DEBUG -WhatIf"},
+	 "\t.PARAMETER Key\n\tThe key to remove, active and commented.\n"
+	 "\t.PARAMETER File\n\tThe env file; ./.env when omitted.\n",
+	 "Remove-EnvctlKey -Key DEBUG -WhatIf"},
     {CMD_LIST, "Get-EnvctlKey", NULL,
-     "\t.PARAMETER File\n\tThe env file; ./.env when omitted.\n"
-     "\t.PARAMETER Environment\n\tRead the process environment instead of a file.\n",
-     "Get-EnvctlKey -File .env | Where-Object Disabled"},
+	 "\t.PARAMETER File\n\tThe env file; ./.env when omitted.\n"
+	 "\t.PARAMETER Environment\n\tRead the process environment instead of a file.\n",
+	 "Get-EnvctlKey -File .env | Where-Object Disabled"},
     {CMD_ENV, "Get-EnvctlEnvironment", NULL, "", "Get-EnvctlEnvironment | Where-Object Redacted"},
     {CMD_REDACT, "Invoke-EnvctlRedact", NULL,
-     "\t.PARAMETER InputObject\n\tLines to filter; accepts pipeline input.\n"
-     "\t.PARAMETER File\n\tThe env file supplying literal values; ./.env when omitted.\n"
-     "\t.PARAMETER Environment\n\tMask the process environment's literal values.\n"
-     "\t.PARAMETER NoEnv\n\tSkip literal values, use heuristics only.\n",
-     "npm run build 2>&1 | Invoke-EnvctlRedact -Environment"},
+	 "\t.PARAMETER InputObject\n\tLines to filter; accepts pipeline input.\n"
+	 "\t.PARAMETER File\n\tThe env file supplying literal values; ./.env when omitted.\n"
+	 "\t.PARAMETER Environment\n\tMask the process environment's literal values.\n"
+	 "\t.PARAMETER NoEnv\n\tSkip literal values, use heuristics only.\n",
+	 "npm run build 2>&1 | Invoke-EnvctlRedact -Environment"},
 };
 #define CMDLET_COUNT ((int)(sizeof cmdlets / sizeof *cmdlets))
 

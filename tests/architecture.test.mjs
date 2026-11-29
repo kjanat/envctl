@@ -1,7 +1,7 @@
 // @ts-check
+import { verifyArchitecture } from "#github/architecture.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { verifyArchitecture } from "../.github/architecture.mjs";
 
 /**
  * Smallest header `verifyArchitecture` accepts for a platform.

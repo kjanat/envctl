@@ -18,16 +18,16 @@ install by hand, or to load without installing:
 
 ```sh
 # bash
-envctl completions bash > ~/.local/share/bash-completion/completions/envctl
-source <(envctl completions bash)              # current shell only
+envctl completions bash >~/.local/share/bash-completion/completions/envctl
+source <(envctl completions bash) # current shell only
 
 # zsh, the directory must be in $fpath before compinit runs
-envctl completions zsh > ~/.local/share/zsh/site-functions/_envctl
-eval "$(envctl completions zsh)"               # current shell only, after compinit
+envctl completions zsh >~/.local/share/zsh/site-functions/_envctl
+eval "$(envctl completions zsh)" # current shell only, after compinit
 
 # fish
-envctl completions fish > ~/.config/fish/completions/envctl.fish
-envctl completions fish | source               # current shell only
+envctl completions fish >~/.config/fish/completions/envctl.fish
+envctl completions fish | source # current shell only
 ```
 
 Under the default `PREFIX=~/.local`, zsh does not search

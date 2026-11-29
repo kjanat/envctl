@@ -103,16 +103,14 @@ installs a newer one there.
 ## Format and lint
 
 ```sh
-dprint fmt                          # clang-format for C, shfmt for shell, plus md/json/yaml
-shellcheck tests/*.sh install.sh    # https://github.com/koalaman/shellcheck
+kprint fmt                        # clang-format for C, shfmt for shell, plus md/json/yaml
+rshellcheck tests/*.sh install.sh # https://github.com/kjanat/shellcheck-rs
 ```
 
-- dprint: https://dprint.dev/install/ (also requires clang-format on PATH),\
-  both configured in [`.dprint.jsonc`]. Format using `dprint fmt [files...]`, or
+- kprint: https://github.com/kjanat/kprint,\
+  both configured in [`kprint.toml`]. Format using `kprint fmt [files...]`, or
   `make fmt`.
-  - clang-format specifically takes it's config from [`.clang-format`], when
-    invoked by dprint.
-- shellcheck: https://github.com/koalaman/shellcheck
+- rshellcheck: https://github.com/kjanat/shellcheck-rs
 
 CI runs `make test` on Linux, macOS, and Windows.
 
@@ -160,12 +158,13 @@ the release notes. Each binary's architecture and embedded version are checked
 before upload. Windows ARM64 builds use the MSYS2 CLANGARM64 toolchain; a runner
 with an ARM64 CPU can still have an x64 compiler on its default `PATH`.
 
-[`.dprint.jsonc`]: .dprint.jsonc
-[`.clang-format`]: .clang-format
+[`kprint.toml`]: kprint.toml
 [`tests/run.sh`]: tests/run.sh
 [`tests/completions.sh`]: tests/completions.sh
 [`tests/cases/`]: tests/cases/
 [`tests/fixtures/`]: tests/fixtures/
 [SECURITY.md]: SECURITY.md#reporting
+
+<!-- [`.clang-format`]: .clang-format -->
 
 <!-- markdownlint-disable-file no-bare-urls line-length -->
