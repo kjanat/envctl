@@ -2480,8 +2480,15 @@ int scan_text_line(const char *in, size_t inlen, const char *eol, size_t eollen,
 				scan_segments(in, inlen, out, outcap, &len, st, 1);
 			} else {
 				buf_put(out, outcap, &len, in, comment_at);
-				if (comment_at < inlen)
-					scan_segments(in + comment_at, inlen - comment_at, out, outcap, &len, st, 1);
+				if (comment_at < inlen) {
+					/* A comment ends with its line: keep its quote, PEM and JSON state
+					 * from carrying into the lines after it. */
+					ScanState comment;
+					scan_state_init(&comment);
+					scan_segments(in + comment_at, inlen - comment_at, out, outcap, &len, &comment,
+					              0);
+					scan_state_free(&comment);
+				}
 			}
 			goto done;
 		}
