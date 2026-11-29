@@ -1318,6 +1318,41 @@ static size_t yaml_properties_end(const char *in, size_t n, size_t i) {
 	return i;
 }
 
+static size_t search_result_prefix_end(const char *in, size_t n) {
+	size_t i = 0;
+	while (i < n && in[i] != ' ' && in[i] != '\t')
+		i++;
+	if (i < 3 || (in[i - 1] != '-' && in[i - 1] != ':'))
+		return 0;
+	size_t d = i - 1;
+	while (d > 0 && isdigit((unsigned char)in[d - 1]))
+		d--;
+	return d < i - 1 && d > 0 && in[d - 1] == in[i - 1] ? i : 0;
+}
+
+static int token_starts_yaml_mapping_key(const char *in, size_t key_start) {
+	size_t i = search_result_prefix_end(in, key_start);
+	for (;;) {
+		i += lead_ws_n(in + i, key_start - i);
+		if (i + 1 < key_start && (in[i] == '-' || in[i] == '?') &&
+		    (in[i + 1] == ' ' || in[i + 1] == '\t')) {
+			i++;
+			continue;
+		}
+		break;
+	}
+	if (i == key_start)
+		return 1;
+	size_t k = i;
+	while (k < key_start && is_keychar((unsigned char)in[k]))
+		k++;
+	if (k == i || k >= key_start || in[k] != ':')
+		return 0;
+	k++;
+	k += lead_ws_n(in + k, key_start - k);
+	return k < key_start && (in[k] == '{' || in[k] == '[');
+}
+
 static int mask_assignment(const char *in, size_t inlen, char **out, size_t *outcap, size_t *len,
                            ScanState *st) {
 	size_t i = lead_ws_n(in, inlen);
@@ -1653,6 +1688,7 @@ static void mask_tokens(const char *in, size_t inlen, char **out, size_t *outcap
 	size_t p = 0;
 	size_t scheme = 0;
 	char *pend = NULL;
+	int pend_is_yaml_mapping_key = 0;
 
 	while (p < inlen) {
 		if (mask_json_pair(in, inlen, &p, out, outcap, len)) {
@@ -1835,8 +1871,9 @@ static void mask_tokens(const char *in, size_t inlen, char **out, size_t *outcap
 		const char *kn = key ? key : pend;
 		int bare = key && te == ms;
 		int separator = !key && pend && te - s == 1 && in[s] == '=';
-		int property = !key && pend && te - s > 1 && (in[s] == '&' || in[s] == '!') &&
-		               yaml_node_value_follows_property(in, inlen, te);
+		int property_shaped = !key && pend && te - s > 1 && (in[s] == '&' || in[s] == '!') &&
+		                      yaml_node_value_follows_property(in, inlen, te);
+		int property = property_shaped && pend_is_yaml_mapping_key;
 
 		int keyed = kn && te > ms && !separator && !property;
 		int hit = keyed && keyed_mask(kn, in + ms, te - ms);
@@ -1880,21 +1917,25 @@ static void mask_tokens(const char *in, size_t inlen, char **out, size_t *outcap
 		int basic = eq_ci_n(in + s, te - s, "Basic");
 		scheme = !hit && (bearer || basic) ? (authz_ctx ? (basic ? 4 : 8) : 20) : 0;
 		char *next_pend = NULL;
+		int next_pend_is_yaml_mapping_key = 0;
 		if (!hit && bare) {
 			next_pend = key;
 			key = NULL;
 		} else if (!hit && !key && e == te + 1 && in[te] == ':') {
 			next_pend = pending_key(in + s, te - s);
+			next_pend_is_yaml_mapping_key = token_starts_yaml_mapping_key(in, s);
 		} else if (!hit && !key && spaced_eq_follows(in, inlen, e)) {
 			/* KEY = VALUE splits into three tokens, so the key has to outlive
 			 * the separator to reach the value it belongs to. */
 			next_pend = pending_key(in + s, te - s);
-		} else if (!hit && (separator || property)) {
+		} else if ((!hit && separator) || property_shaped) {
 			next_pend = pend;
+			next_pend_is_yaml_mapping_key = pend_is_yaml_mapping_key;
 			pend = NULL;
 		}
 		free(pend);
 		pend = next_pend;
+		pend_is_yaml_mapping_key = next_pend_is_yaml_mapping_key;
 		free(key);
 	}
 

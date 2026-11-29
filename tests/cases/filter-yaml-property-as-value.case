@@ -15,6 +15,13 @@ x PASSWORD: !Secr3tPass # c
 secret: !!str
   Secr3tPass
 plain: ok
+INFO password: !Secr3tPass logged in
+INFO password: &a Secr3tPass
+INFO x: {password: &a Secr3tPass}
+INFO user: !bob joined
+c.yml:3:  - password: !!str Secr3tPass
+x: [password: &a Secr3tPass]
+? password: &a Secr3tPass
 
 %% stdout
 password: <redacted>
@@ -29,3 +36,10 @@ x PASSWORD: <redacted> # c
 secret: <redacted>
   <redacted>
 plain: ok
+INFO password: <redacted> <redacted> in
+INFO password: <redacted> <redacted>
+INFO x: {password: <redacted> <redacted>}
+INFO user: !bob joined
+c.yml:3:  - password: !!str <redacted>
+x: [password: &a <redacted>]
+? password: &a <redacted>
