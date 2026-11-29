@@ -2105,7 +2105,8 @@ static int yaml_entry_line(const char *in, size_t n) {
 }
 
 static char *yaml_opener(const char *in, size_t n, size_t *col, int *block,
-                         int *property_may_be_value) {
+                         int *property_may_be_value, size_t *comment_at) {
+	*comment_at = n;
 	while (n && (in[n - 1] == '\r' || in[n - 1] == ' ' || in[n - 1] == '\t'))
 		n--;
 	size_t i = lead_ws_n(in, n);
@@ -2127,8 +2128,10 @@ static char *yaml_opener(const char *in, size_t n, size_t *col, int *block,
 		if (!w)
 			return NULL;
 		i += w;
-		if (in[i] == '#')
+		if (in[i] == '#') {
+			*comment_at = i;
 			break;
+		}
 		if (in[i] == '&' || in[i] == '!') {
 			while (i < n && in[i] != ' ' && in[i] != '\t')
 				i++;
@@ -2370,16 +2373,20 @@ int scan_text_line(const char *in, size_t inlen, const char *eol, size_t eollen,
 		size_t col = 0;
 		int block = 0;
 		int property_may_be_value = 0;
-		char *key = yaml_opener(in, inlen, &col, &block, &property_may_be_value);
+		size_t comment_at = inlen;
+		char *key = yaml_opener(in, inlen, &col, &block, &property_may_be_value, &comment_at);
 		if (key && yaml_value_key(key)) {
 			yaml_reset(st);
 			st->yaml_key = key;
 			st->yaml_indent = col;
 			st->yaml_block = block;
-			if (property_may_be_value)
+			if (property_may_be_value) {
 				scan_segments(in, inlen, out, outcap, &len, st, 1);
-			else
-				buf_put(out, outcap, &len, in, inlen);
+			} else {
+				buf_put(out, outcap, &len, in, comment_at);
+				if (comment_at < inlen)
+					scan_segments(in + comment_at, inlen - comment_at, out, outcap, &len, st, 1);
+			}
 			goto done;
 		}
 		free(key);

@@ -1,0 +1,17 @@
+%% args
+redact
+--no-env
+
+%% stdin
+token: | # ghp_Xk7pQ2mZ9vLr4TbWc8NyH3sDf6GjA1eU
+  Xk7pQ2mZ9vLr4TbWc8NyH3sDf6GjA1eU
+token: # ghp_Xk7pQ2mZ9vLr4TbWc8NyH3sDf6GjA1eU
+token: | # plain note
+plain: ok
+
+%% stdout
+token: | # <redacted>
+  <redacted>
+token: # <redacted>
+token: | # plain note
+plain: ok
