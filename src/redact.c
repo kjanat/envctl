@@ -156,6 +156,14 @@ static size_t actions_expression(const char *b, size_t bn) {
 	return 0;
 }
 
+static size_t actions_expression_filling_whole_value(const char *b, size_t bn) {
+	size_t x = actions_expression(b, bn);
+	if (!x || x == bn)
+		return x;
+	unsigned char c = (unsigned char)b[x];
+	return isspace(c) || strchr(";,&#\"'`)]}>", c) ? x : 0;
+}
+
 static int pathish_key_suffix(const char *k) {
 	return final_segment_ci(k, "FILE") || final_segment_ci(k, "PATH") ||
 	       final_segment_ci(k, "ENDPOINT") || final_segment_ci(k, "NAME") ||
@@ -681,7 +689,7 @@ static int url_sensitive_param(const char *b, size_t bn) {
 				if (strlen(names[i].name) != nn || !mem_prefix_ci(b + start, nn, names[i].name))
 					continue;
 				if (vn >= 8 && !is_trivial_value(b + eq + 1, vn) &&
-				    !actions_expression(b + eq + 1, vn))
+				    !actions_expression_filling_whole_value(b + eq + 1, vn))
 					return 1;
 				break;
 			}
@@ -698,7 +706,7 @@ static int conn_string_at(const char *b, size_t bn, size_t i) {
 	for (int n = 0; names[n]; n++) {
 		size_t ln = strlen(names[n]);
 		if (mem_prefix_ci(b + i, bn - i, names[n]) && i + ln < bn)
-			return !actions_expression(b + i + ln, bn - i - ln);
+			return !actions_expression_filling_whole_value(b + i + ln, bn - i - ln);
 	}
 	return 0;
 }
@@ -903,8 +911,7 @@ static int assigned_secret(const char *b, size_t bn) {
 	size_t vs = assign_split(b, bn, &key);
 	if (!key)
 		return 0;
-	size_t xn = actions_expression(b + vs, bn - vs);
-	if (xn && (vs + xn == bn || isspace((unsigned char)b[vs + xn]))) {
+	if (actions_expression_filling_whole_value(b + vs, bn - vs)) {
 		free(key);
 		return 0;
 	}
@@ -935,9 +942,14 @@ static int embedded_secret_token(const char *b, size_t bn) {
 		if (eqp) {
 			size_t vs = (size_t)(eqp - b) + 1;
 			size_t vx = actions_expression(b + vs, bn - vs);
-			if (vx) {
+			if (vx && actions_expression_filling_whole_value(b + vs, bn - vs)) {
 				p = vs + vx;
 				continue;
+			}
+			if (vx) {
+				p = vs + vx;
+				while (p < bn && !is_text_delim((unsigned char)b[p]))
+					p++;
 			}
 		}
 		size_t te = p;
@@ -1694,6 +1706,22 @@ static void mask_tokens(const char *in, size_t inlen, char **out, size_t *outcap
 		}
 
 		size_t xn = in[p] == '$' ? actions_expression(in + p, inlen - p) : 0;
+		if (xn && pend && !actions_expression_filling_whole_value(in + p, inlen - p)) {
+			size_t we = p + xn;
+			while (we < inlen && !is_text_delim((unsigned char)in[we]))
+				we++;
+			if (keyed_mask(pend, in + p, we - p)) {
+				const char *tok = redact_token_n(in + p, we - p);
+				buf_put(out, outcap, len, tok, strlen(tok));
+			} else {
+				buf_put(out, outcap, len, in + p, we - p);
+			}
+			p = we;
+			free(pend);
+			pend = NULL;
+			scheme = 0;
+			continue;
+		}
 		if (xn) {
 			buf_put(out, outcap, len, in + p, xn);
 			p += xn;
@@ -1734,6 +1762,26 @@ static void mask_tokens(const char *in, size_t inlen, char **out, size_t *outcap
 		size_t kx = eq < te && !should_mask_token(in + s, eq - s)
 		                ? actions_expression(in + eq + 1, inlen - eq - 1)
 		                : 0;
+		if (kx && !actions_expression_filling_whole_value(in + eq + 1, inlen - eq - 1)) {
+			size_t vs = eq + 1, we = vs + kx;
+			while (we < inlen && !is_text_delim((unsigned char)in[we]))
+				we++;
+			size_t hs = key ? vs : s;
+			int hit = key ? keyed_mask(key, in + vs, we - vs) : should_mask_token(in + s, we - s);
+			buf_put(out, outcap, len, in + s, hs - s);
+			if (hit) {
+				const char *tok = redact_token_n(in + hs, we - hs);
+				buf_put(out, outcap, len, tok, strlen(tok));
+			} else {
+				buf_put(out, outcap, len, in + hs, we - hs);
+			}
+			p = we;
+			free(key);
+			free(pend);
+			pend = NULL;
+			scheme = 0;
+			continue;
+		}
 		if (kx) {
 			buf_put(out, outcap, len, in + s, eq + 1 - s + kx);
 			p = eq + 1 + kx;
