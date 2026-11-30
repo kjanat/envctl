@@ -1801,10 +1801,23 @@ static int shell_assignment_follows_ampersand(const char *in, size_t n, size_t a
 	return end < n && in[end] == '=';
 }
 
+/* mask_tokens asks about one line at rising offsets; this resumes from its last answer. */
+struct quote_scan {
+	const char *in;
+	size_t pos, next;
+	char open;
+};
+static struct quote_scan quote_scan;
+
 /* The quote left open before i, if i sits inside a quoted shell argument. */
 static char enclosing_quote(const char *in, size_t i) {
+	size_t j = 0;
 	char open = 0;
-	for (size_t j = 0; j < i; j++) {
+	if (in == quote_scan.in && i >= quote_scan.pos) {
+		j = quote_scan.next;
+		open = quote_scan.open;
+	}
+	for (; j < i; j++) {
 		if (in[j] == '\\' && open != '\'')
 			j++;
 		else if (!open && (in[j] == '"' || in[j] == '\''))
@@ -1812,17 +1825,25 @@ static char enclosing_quote(const char *in, size_t i) {
 		else if (in[j] == open)
 			open = 0;
 	}
+	if (in == quote_scan.in && i >= quote_scan.pos) {
+		quote_scan.pos = i;
+		quote_scan.next = j;
+		quote_scan.open = open;
+	}
 	return open;
 }
 
 static size_t shell_word_end(const char *in, size_t n, size_t i, char enclosing) {
-	/* Inside a quoted argument, everything up to its closing quote is the value. */
-	while (enclosing && i < n && in[i] != enclosing) {
+	/* Inside a quoted argument, the value runs to a blank or the closing quote;
+	 * `|`, `;`, and `&` there are literal. */
+	while (enclosing && i < n && in[i] != enclosing && !isspace((unsigned char)in[i])) {
 		size_t expression = in[i] == '$' ? actions_expression_span(in + i, n - i) : 0;
 		i += expression ? expression : in[i] == '\\' && enclosing == '"' && i + 1 < n ? 2 : 1;
 	}
 	if (enclosing) {
-		size_t after = i < n ? shell_word_end(in, n, i + 1, 0) : i;
+		if (i == n || in[i] != enclosing)
+			return i;
+		size_t after = shell_word_end(in, n, i + 1, 0);
 		return after > i + 1 ? after : i;
 	}
 	while (i < n) {
@@ -1865,13 +1886,13 @@ static int yaml_mapping_separator(const char *in, size_t n, size_t i) {
 			return 0;
 		key_end = (size_t)(close - in) + 1;
 	} else {
+		/* Plain keys may hold inner spaces, as in `region name:`. */
+		key_start += lead_ws_n(in + key_start, n - key_start);
 		key_end = key_start;
-		while (key_end < n && !isspace((unsigned char)in[key_end]) &&
-		       !strchr(":,[]{}#", in[key_end]))
+		while (key_end < n && in[key_end] != '\n' && !strchr(":,[]{}#", in[key_end]))
 			key_end++;
 		if (key_end == key_start)
 			return 0;
-		key_end += lead_ws_n(in + key_end, n - key_end);
 		/* A plain key's colon is followed by a space or the end of the value. */
 		return key_end < n && in[key_end] == ':' &&
 		       (key_end + 1 == n || isspace((unsigned char)in[key_end + 1]) ||
@@ -1930,6 +1951,10 @@ static void mask_tokens(const char *in, size_t inlen, char **out, size_t *outcap
 	size_t scheme = 0;
 	char *pend = NULL;
 	int pend_is_yaml_mapping_key = 0;
+	struct quote_scan outer_scan = quote_scan;
+	quote_scan.in = in;
+	quote_scan.pos = quote_scan.next = 0;
+	quote_scan.open = 0;
 
 	while (p < inlen) {
 		if (mask_json_pair(in, inlen, &p, out, outcap, len)) {
@@ -2216,6 +2241,7 @@ static void mask_tokens(const char *in, size_t inlen, char **out, size_t *outcap
 	}
 
 	free(pend);
+	quote_scan = outer_scan;
 }
 
 static int find_private_begin(const char *in, size_t n, char *label, size_t cap, size_t *boff,
