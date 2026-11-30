@@ -797,7 +797,7 @@ static int follows_connection_string_field(const char *b, size_t start) {
 	if (!start || b[start - 1] != ';')
 		return 0;
 	size_t i = start - 1;
-	while (i && !isspace((unsigned char)b[i - 1]) && b[i - 1] != ';' && b[i - 1] != '=')
+	while (i && b[i - 1] != ';' && b[i - 1] != '=')
 		i--;
 	if (!i || b[i - 1] != '=')
 		return 0;
@@ -1821,8 +1821,10 @@ static size_t shell_word_end(const char *in, size_t n, size_t i, char enclosing)
 		size_t expression = in[i] == '$' ? actions_expression_span(in + i, n - i) : 0;
 		i += expression ? expression : in[i] == '\\' && enclosing == '"' && i + 1 < n ? 2 : 1;
 	}
-	if (enclosing)
-		return i;
+	if (enclosing) {
+		size_t after = i < n ? shell_word_end(in, n, i + 1, 0) : i;
+		return after > i + 1 ? after : i;
+	}
 	while (i < n) {
 		unsigned char c = (unsigned char)in[i];
 		unsigned char next = i + 1 < n ? (unsigned char)in[i + 1] : 0;
@@ -1879,8 +1881,9 @@ static int yaml_mapping_separator(const char *in, size_t n, size_t i) {
 	return key_end < n && in[key_end] == ':';
 }
 
-/* The end of a YAML value's word: `&` and quotes are part of it. */
+/* The end of a YAML plain scalar: inner spaces, `&`, and quotes are part of it. */
 static size_t yaml_word_end(const char *in, size_t n, size_t i) {
+	size_t start = i;
 	while (i < n) {
 		unsigned char c = (unsigned char)in[i];
 		size_t expression = c == '$' ? actions_expression_span(in + i, n - i) : 0;
@@ -1888,12 +1891,16 @@ static size_t yaml_word_end(const char *in, size_t n, size_t i) {
 			i += expression;
 		else if (c == '\\' && i + 1 < n)
 			i += 2;
-		else if (isspace(c) || c == ']' || c == '}' || yaml_mapping_separator(in, n, i) ||
-		         (c == ',' && (i + 1 == n || isspace((unsigned char)in[i + 1]))))
+		else if (c == '\n' || c == '\r' || c == ']' || c == '}' ||
+		         yaml_mapping_separator(in, n, i) ||
+		         (c == ',' && (i + 1 == n || isspace((unsigned char)in[i + 1]))) ||
+		         (c == '#' && i > start && isspace((unsigned char)in[i - 1])))
 			break;
 		else
 			i++;
 	}
+	while (i > start && isspace((unsigned char)in[i - 1]))
+		i--;
 	return i;
 }
 
