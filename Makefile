@@ -7,7 +7,10 @@
 #   mingw  MinGW-w64: gcc, or MSYS2's clang for ARM64.
 # msvc and cl link the static C runtime, so the binary needs no redistributable.
 ifeq ($(OS),Windows_NT)
-msvc_clang = $(if $(findstring -windows-msvc,$(shell $1 -dumpmachine 2>/dev/null)),$1)
+# A clang counts when it targets MSVC and finds Visual Studio's and the Windows
+# SDK's headers, not merely when it is installed.
+msvc_clang = $(if $(findstring -windows-msvc,$(shell $1 -dumpmachine 2>/dev/null)),$(if \
+               $(shell printf '\043include <stdio.h>\n' | $1 -E -x c - >/dev/null 2>&1 && echo ok),$1))
 ifeq ($(origin MSVC_CLANG),undefined)
 VS_PATH    := $(subst \,/,$(shell "C:/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe" \
                 -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Llvm.Clang \
