@@ -4,9 +4,9 @@ import { createHash } from "node:crypto";
 import { appendFileSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { parseReleaseTag } from "./.github/release-version.mjs";
 
 const releases = "https://github.com/kjanat/envctl/releases";
-const tagPattern = /^v\d+\.\d+\.\d+(?:-[\da-zA-Z.-]+)?$/;
 
 /**
  * Runs a command and returns its stdout; `execFileSync` in production.
@@ -53,24 +53,34 @@ export async function setup(env = process.env, run = execFileSync, get = fetch) 
 
 	const requested = env.INPUT_VERSION?.trim() ?? "";
 	// Keeps the input from steering the download URL anywhere but a release tag.
-	if (requested && requested !== "latest" && !tagPattern.test(requested)) {
+	if (requested && requested !== "latest" && !parseReleaseTag(requested)) {
 		throw new Error(`version must be empty, latest, or a release tag such as v0.7.0, not ${JSON.stringify(requested)}`);
 	}
 
 	/** @type {Buffer | undefined} */
 	let binary;
 	let wanted = requested;
+	/** @type {Response | undefined} */
+	let sourceChecksums;
 	if (!requested) {
 		const source = env.GITHUB_ACTION_PATH || dirname(fileURLToPath(import.meta.url));
 		try {
 			binary = build(source, ext, run);
 		} catch (error) {
-			wanted = sourceTag(source) ?? "latest";
+			const candidate = sourceTag(source);
+			wanted = candidate?.tag ?? "latest";
+			if (candidate?.ambiguous) {
+				sourceChecksums = await get(`${downloadBase(candidate.tag)}/SHA256SUMS`);
+				if (sourceChecksums.status === 404) {
+					wanted = "latest";
+					sourceChecksums = undefined;
+				}
+			}
 			const reason = error instanceof Error ? error.message.split("\n")[0] : String(error);
 			console.log(`::warning::Could not build envctl from source (${reason}); downloading ${wanted} instead.`);
 		}
 	}
-	binary ??= await download(`envctl-${os}-${arch}${ext}`, wanted, get);
+	binary ??= await download(`envctl-${os}-${arch}${ext}`, wanted, get, sourceChecksums);
 	const sha256 = createHash("sha256").update(binary).digest("hex");
 
 	const directory = mkdtempSync(join(temp, "envctl-"));
@@ -80,7 +90,7 @@ export async function setup(env = process.env, run = execFileSync, get = fetch) 
 	const version = run(path, ["--version"], { encoding: "utf8" }).trim();
 	if (wanted) {
 		if (wanted !== "latest" && version !== wanted) throw new Error(`Binary reports ${version}; expected ${wanted}`);
-		if (!tagPattern.test(version)) throw new Error(`Binary reports ${JSON.stringify(version)}, not a release tag`);
+		if (!parseReleaseTag(version)) throw new Error(`Binary reports ${JSON.stringify(version)}, not a release tag`);
 	}
 	const source = wanted ? "downloaded" : "built";
 
@@ -123,17 +133,23 @@ function build(source, ext, run) {
  * `.gitattributes`); a git checkout leaves it as a placeholder.
  *
  * @param {string} source Directory holding the action's source.
- * @returns {string | undefined}
+ * @returns {{ tag: string, ambiguous: boolean } | undefined}
  */
 function sourceTag(source) {
 	try {
 		const tag = readFileSync(join(source, ".archive-version"), "utf8").trim();
-		// A commit past a tag expands to `git describe` output such as
-		// v1.2.3-4-gabc1234, which names no release.
-		return tagPattern.test(tag) && !/-\d+-g[\da-f]+$/.test(tag) ? tag : undefined;
+		if (!parseReleaseTag(tag)) return undefined;
+		// A valid tag can contain the same suffix that git describe appends after a tag.
+		return { tag, ambiguous: /-\d+-g[\da-f]+$/.test(tag) };
 	} catch {
 		return undefined;
 	}
+}
+
+/** @param {string} requested `latest` or a release tag. */
+function downloadBase(requested) {
+	// `releases/latest/download` resolves the latest stable release by redirect.
+	return `${releases}/${requested === "latest" ? "latest/download" : `download/${requested}`}`;
 }
 
 /**
@@ -142,18 +158,18 @@ function sourceTag(source) {
  * @param {string} asset Release asset name, e.g. `envctl-linux-amd64`.
  * @param {string} requested `latest` or a release tag.
  * @param {typeof fetch} get
+ * @param {Response} [sourceChecksums] Response already fetched for an ambiguous archive tag.
  * @returns {Promise<Buffer>}
  */
-async function download(asset, requested, get) {
-	// `releases/latest/download` resolves the latest stable release by redirect.
-	const base = `${releases}/${requested === "latest" ? "latest/download" : `download/${requested}`}`;
-	/** @param {string} name Release asset name. */
-	const fetchAsset = async name => {
-		const response = await get(`${base}/${name}`);
+async function download(asset, requested, get, sourceChecksums) {
+	const base = downloadBase(requested);
+	/** @param {string} name Release asset name. @param {Response} [existing] Previously fetched response. */
+	const fetchAsset = async (name, existing) => {
+		const response = existing ?? await get(`${base}/${name}`);
 		if (!response.ok) throw new Error(`Download failed with HTTP ${response.status}: ${base}/${name}`);
 		return Buffer.from(await response.arrayBuffer());
 	};
-	const [sums, binary] = await Promise.all([fetchAsset("SHA256SUMS"), fetchAsset(asset)]);
+	const [sums, binary] = await Promise.all([fetchAsset("SHA256SUMS", sourceChecksums), fetchAsset(asset)]);
 
 	// `sha256sum` lines: `<hex>  <name>`, or `<hex> *<name>` in binary mode.
 	const expected = sums.toString("utf8").split(/\r?\n/)

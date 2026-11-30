@@ -7,6 +7,7 @@ import { join, resolve } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { buildInfoName, checkReleaseBinaries, releaseBinaryNames } from "./release-binaries.mjs";
+import { parseReleaseTag } from "./release-version.mjs";
 
 const repository = "kjanat/envctl";
 const homepage = `https://github.com/${repository}`;
@@ -117,7 +118,7 @@ const licenseListVersion = "3.27";
 
 /** @param {{ version: string, created: string, copyright: string, files: ReleaseFile[] }} source */
 function check({ version, created, copyright, files }) {
-	if (!/^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(version)) {
+	if (!parseReleaseTag(version)) {
 		throw new Error(`Release version must be a SemVer tag such as v1.2.3 or v1.2.3-rc.1, not ${version}`);
 	}
 	if (

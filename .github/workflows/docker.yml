@@ -74,17 +74,11 @@ jobs:
           REV: ${{ inputs.artifact && github.sha || inputs.release_tag }}
         run: |
           version="${RELEASE_TAG#v}"
-          # OCI tags allow no `+`, which semver build metadata uses.
-          tags=("${version//+/_}")
-          # Only the latest stable release moves the shorter tags. A dry run's
-          # release doesn't exist yet, so this asks whether it sorts last.
+          # A dry run can build a release that does not exist on GitHub yet.
           latest="$(gh api graphql --jq '.data.repository.latestRelease.tagName // ""' \
             -f query="{ repository(owner: \"${R%/*}\", name: \"${R#*/}\") { latestRelease { tagName } } }")"
-          newest="$(printf '%s\n' "${latest}" "${RELEASE_TAG}" | sort -V | tail -n1)"
-          if [[ "${RELEASE_TAG}" != *-* && "${newest}" == "${RELEASE_TAG}" ]]; then
-            IFS=. read -r major minor _ <<< "${version}"
-            tags+=("${major}.${minor}" "${major}" latest)
-          fi
+          tag_names="$(node .github/release-version.mjs "${RELEASE_TAG}" "${latest}")"
+          read -ra tags <<< "${tag_names}"
           # The release's commit and its time label the image, so a rerun keeps its digest.
           commit="$(gh api "repos/${R}/commits/${REV}")"
           OCI_REVISION="$(jq -r .sha <<< "${commit}")"
