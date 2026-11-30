@@ -128,7 +128,9 @@ function build(source, ext, run) {
 function sourceTag(source) {
 	try {
 		const tag = readFileSync(join(source, ".archive-version"), "utf8").trim();
-		return tagPattern.test(tag) ? tag : undefined;
+		// A commit past a tag expands to `git describe` output such as
+		// v1.2.3-4-gabc1234, which names no release.
+		return tagPattern.test(tag) && !/-\d+-g[\da-f]+$/.test(tag) ? tag : undefined;
 	} catch {
 		return undefined;
 	}

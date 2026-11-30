@@ -126,32 +126,58 @@ test("a failed build downloads the release the source is tagged as", async t => 
 	assert.equal(f.calls[1][1], "https://github.com/kjanat/envctl/releases/download/v0.7.0/SHA256SUMS");
 });
 
+test("a failed build from a commit past a tag downloads the latest release", async t => {
+	const f = fixture(t, { env: { INPUT_VERSION: "" }, archiveVersion: "v0.7.0-1-g781678c\n" });
+	await setup(f.env, f.run, f.get);
+	assert.equal(f.calls[1][1], "https://github.com/kjanat/envctl/releases/latest/download/SHA256SUMS");
+});
+
 test("a failed build from an untagged source downloads the latest release", async t => {
 	const f = fixture(t, { env: { INPUT_VERSION: "" }, archiveVersion: "$Format:%(describe:tags)$\n" });
 	await setup(f.env, f.run, f.get);
 	assert.equal(f.calls[1][1], "https://github.com/kjanat/envctl/releases/latest/download/SHA256SUMS");
 });
 
-/** @type {[string, Changes, RegExp][]} */
+/**
+ * Name, changes, expected error, and whether the binary must never have run:
+ * a download that fails its checks is refused before it is executed.
+ * @type {[string, Changes, RegExp, boolean][]}
+ */
 const failures = [
 	[
 		"a version that is not a tag",
 		{ env: { INPUT_VERSION: "../../../other/repo" } },
 		/must be empty, latest, or a release tag/,
+		false,
 	],
-	["an unsupported runner", { env: { RUNNER_ARCH: "ARM" } }, /Unsupported runner/],
-	["a missing runner variable", { env: { GITHUB_PATH: "" } }, /GITHUB_PATH is not set/],
-	["a missing release asset", { status: 404 }, /HTTP 404/],
-	["a checksum mismatch", { sums: `${"0".repeat(64)}  envctl-linux-amd64\n` }, /got [\da-f]{64}, expected 0{64}$/],
-	["an asset missing from SHA256SUMS", { sums: `${digest}  envctl-linux-amd64.old\n` }, /lists no envctl-linux-amd64$/],
-	["a binary reporting another version", { env: { INPUT_VERSION: "v0.7.0" }, reported: "v0.7.1" }, /expected v0.7.0/],
-	["a binary reporting no tag", { reported: "envctl 0.7.0\n" }, /not a release tag/],
+	["an unsupported runner", { env: { RUNNER_ARCH: "ARM" } }, /Unsupported runner/, false],
+	["a missing runner variable", { env: { GITHUB_PATH: "" } }, /GITHUB_PATH is not set/, false],
+	["a missing release asset", { status: 404 }, /HTTP 404/, true],
+	[
+		"a checksum mismatch",
+		{ sums: `${"0".repeat(64)}  envctl-linux-amd64\n` },
+		/got [\da-f]{64}, expected 0{64}$/,
+		true,
+	],
+	[
+		"an asset missing from SHA256SUMS",
+		{ sums: `${digest}  envctl-linux-amd64.old\n` },
+		/lists no envctl-linux-amd64$/,
+		true,
+	],
+	[
+		"a binary reporting another version",
+		{ env: { INPUT_VERSION: "v0.7.0" }, reported: "v0.7.1" },
+		/expected v0.7.0/,
+		false,
+	],
+	["a binary reporting no tag", { reported: "envctl 0.7.0\n" }, /not a release tag/, false],
 ];
-for (const [name, changes, error] of failures) {
+for (const [name, changes, error, unrun] of failures) {
 	test(`refuses ${name} without changing PATH`, async t => {
 		const f = fixture(t, changes);
 		await assert.rejects(setup(f.env, f.run, f.get), error);
-		if (/SHA256SUMS/.test(String(error))) assert.ok(f.calls.every(([file]) => file === "GET"), "never runs it");
+		if (unrun) assert.ok(f.calls.every(([file]) => file === "GET"), "never runs it");
 		assert.ok(!existsSync(f.env.GITHUB_PATH || "/nonexistent"));
 		assert.ok(!existsSync(f.env.GITHUB_OUTPUT || "/nonexistent"));
 	});

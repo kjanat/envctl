@@ -2,7 +2,11 @@ CC       ?= cc
 HOSTCC   ?= $(CC)
 CFLAGS   ?= -O2 -Wall -Wextra -Werror -Wpedantic -Wshadow -std=c11 -Isrc
 # A checkout asks git; a GitHub tarball has no .git but expands .archive-version.
-VERSION  ?= $(or $(shell git describe --tags --abbrev --dirty 2>/dev/null),$(shell sed -n '/^v[0-9]/p' .archive-version 2>/dev/null),unknown)
+# Resolved once, and exported so the version tests expect what the build stamps.
+ifeq ($(origin VERSION),undefined)
+VERSION  := $(or $(shell git describe --tags --abbrev --dirty 2>/dev/null),$(shell sed -n '/^v[0-9]/p' .archive-version 2>/dev/null),unknown)
+endif
+export VERSION
 override CFLAGS += -DENVCTL_VERSION='"$(VERSION)"'
 # -MMD -MP: emit .d dependency files so .h edits rebuild the right .o files.
 DEPFLAGS ?= -MMD -MP
