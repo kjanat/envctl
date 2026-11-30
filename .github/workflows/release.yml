@@ -1,4 +1,6 @@
 name: release
+run-name: ${{ github.event_name == 'push' && 'Release' || 'Dry run' }} ${{ inputs.version || (github.event_name == 'pull_request' && format('v0.0.0-pr.{0}',
+  github.event.number)) || github.ref_name }}
 on:
   push: { tags: ["v*.*.*"] }
   # A dry run of the whole release: it builds, checks, and packages everything,

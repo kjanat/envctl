@@ -1,4 +1,5 @@
 name: docker
+run-name: ${{ inputs.publish && 'Publish image' || 'Dry-run image' }} ${{ inputs.release_tag }}
 on:
   workflow_call:
     inputs:
