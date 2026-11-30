@@ -40,7 +40,6 @@ jobs:
         ports: ["5000:5000"]
     env:
       RELEASE_TAG: ${{ inputs.release_tag }}
-      PUBLISH: ${{ inputs.publish }}
       IMAGE: &image ${{ case(inputs.publish, 'ghcr.io', 'localhost:5000') }}/${{ github.repository }}
       HUB: ${{ case(inputs.publish, 'docker.io', 'localhost:5000') }}/${{ vars.DOCKERHUB_USERNAME }}/envctl
     steps:
@@ -102,7 +101,7 @@ jobs:
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with: { username: "${{ vars.DOCKERHUB_USERNAME }}", password: "${{ secrets.DOCKERHUB_TOKEN }}" }
       - name: Copy the index to Docker Hub
-        if: &hub vars.DOCKERHUB_USERNAME != ''
+        if: vars.DOCKERHUB_USERNAME != ''
         shell: bash -euo pipefail {0}
         run: |
           read -ra names <<< "${tags}"
@@ -174,19 +173,24 @@ jobs:
 
           if [[ -n "${hub:-}" ]]; then
           gh attestation verify "oci://${hub}" -R "${R}" --signer-workflow "${WF}"; fi
+      - name: Prepare the Docker Hub description
+        if: ${{ !inputs.publish || (vars.DOCKERHUB_USERNAME != '' && contains(format(' {0} ', env.tags), ' latest ')) }}
+        env: { R: *repo, DESCRIPTION_PATH: &description-path "${{ runner.temp }}/docker-hub-description.md" }
+        run: node .github/prepare-docker-hub-description.mjs "${R}" "${revision}" "${RELEASE_TAG}" "${DESCRIPTION_PATH}"
       - name: Update the Docker Hub description
-        if: *hub
+        if: inputs.publish && vars.DOCKERHUB_USERNAME != '' && contains(format(' {0} ', env.tags), ' latest ')
         continue-on-error: true
         shell: node {0}
         env:
-          R: *repo
+          DESCRIPTION_PATH: *description-path
           USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
           TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
           SUMMARY: Edit one key in an env file without disturbing the rest, and keep secrets out of your terminal.
         run: |
-          import { env, exit } from "node:process"
+          import { readFileSync } from "node:fs";
+          import { env } from "node:process";
 
-          const { HUB, PUBLISH, R, RELEASE_TAG, SUMMARY, TOKEN, USERNAME, revision, tags } = env;
+          const { DESCRIPTION_PATH, HUB, RELEASE_TAG, SUMMARY, TOKEN, USERNAME } = env;
           const api = "https://hub.docker.com/v2";
 
           /** Sends JSON and returns the parsed reply, failing on any non-2xx status. */
@@ -201,25 +205,8 @@ jobs:
             return response.json();
           }
 
-          if (!tags.split(" ").includes("latest")) {
-            console.log(`Kept the description: ${RELEASE_TAG} is not the latest release`);
-            exit(0);
-          }
-          // The release's own README, not the workflow's checkout, with relative
-          // links pointing into the repository at the release's tag.
-          const source = await fetch(`https://raw.githubusercontent.com/${R}/${revision}/README.md`, {
-            signal: AbortSignal.timeout(30_000),
-          });
-          if (!source.ok) throw new Error(`README.md at ${revision}: ${source.status}`);
-          const readme = (await source.text()).replace(
-            /^(\[[^\]]*\]: )(?!https?:|#|mailto:)(\S+)/gm,
-            `$1https://github.com/${R}/blob/${RELEASE_TAG}/$2`,
-          );
-          if (PUBLISH !== "true") {
-            console.log(`Would update the description of ${HUB} from ${RELEASE_TAG}'s README (${readme.length} characters)`);
-            exit(0);
-          }
           try {
+            const readme = readFileSync(DESCRIPTION_PATH, "utf8");
             const { token } = await send("POST", `${api}/users/login`, { username: USERNAME, password: TOKEN });
             console.log(`::add-mask::${token}`);
             const repository = HUB.replace(/^docker\.io\//, "");
