@@ -11,15 +11,38 @@ body="$(git tag -l --format='%(contents:body)' "${tag}")"
 	exit 1
 }
 printf '%s\n' "${body}" | awk '
-	function flush() { if (text != "") print text; text = "" }
-	/^```/ { flush(); print; code = !code; next }
-	code { print; next }
-	/^[[:space:]]*$/ { flush(); print; next }
+	function flush() { if (text != "") print text; text = last = before = "" }
+	# Sets mark, size and rest when the line is a ``` or ~~~ fence.
+	function fence(line) {
+		sub(/^(   |  | )/, "", line)
+		mark = substr(line, 1, 1)
+		if (mark != "`" && mark != "~") return 0
+		for (size = 1; substr(line, size + 1, 1) == mark; size++) {}
+		rest = substr(line, size + 1)
+		return size >= 3
+	}
+	# A code block ends at a fence of the same mark, at least as long.
+	open {
+		print
+		if (fence($0) && mark == open && size >= opened && rest ~ /^[[:space:]]*$/) open = ""
+		next
+	}
+	fence($0) && !(mark == "`" && rest ~ /`/) { flush(); print; open = mark; opened = size; next }
+	/^[[:space:]]*$/ { flush(); table = 0; print; next }
+	table { print; next }
+	# A table delimiter row makes the line before it the header.
+	/\|/ && /^[[:space:]]*\|?[[:space:]]*:?-+:?[[:space:]]*(\|[[:space:]]*:?-+:?[[:space:]]*)*\|?[[:space:]]*$/ {
+		if (before != "") print before
+		if (last != "") print last
+		text = last = ""; table = 1; print; next
+	}
+	# A row of = or - under text makes it a heading.
+	/^(   |  | )?(=+|-+)[[:space:]]*$/ { flush(); print; next }
 	/^(#|\||>)/ || (text == "" && /^(    |\t)/) { flush(); print; next }
 	# A list item starts its own line.
-	/^[[:space:]]*([-*+]|[0-9]+[.)])[[:space:]]/ { flush(); text = $0; next }
+	/^[[:space:]]*([-*+]|[0-9]+[.)])[[:space:]]/ { flush(); before = ""; text = last = $0; next }
 	{
-		line = $0
-		if (text != "") { sub(/^[[:space:]]+/, "", line); text = text " " line } else text = line
+		before = text; last = $0
+		if (text != "") { sub(/^[[:space:]]+/, "", last); text = text " " last } else text = last
 	}
 	END { flush() }'
