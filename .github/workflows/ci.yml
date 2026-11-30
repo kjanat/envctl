@@ -19,9 +19,11 @@ jobs:
           - { runner: macos-26,       target: darwin-arm64,  brew: fish bash          }
           - { runner: ubuntu-26.04,   target: linux-amd64,   apt: zsh fish musl-tools }
           - { runner: windows-latest, target: windows-amd64, shells: bash             }
-          # FreeBSD runs in a VM on Linux, with what pkg installs.
-          - { runner: ubuntu-26.04, target: freebsd-amd64, freebsd: "13.5", pkg: gmake bash zsh fish node24 }
+          # FreeBSD runs in a VM on Linux, with what pkg installs; its make is not GNU make.
+          - { runner: ubuntu-26.04, target: freebsd-amd64, freebsd: "13.5", pkg: gmake bash zsh fish node24, gnumake: gmake }
     env: { COMPLETIONS_SHELLS: "${{ matrix.shells || 'bash zsh fish' }}" }
+    # FreeBSD's steps run inside its VM.
+    defaults: { run: { shell: "${{ matrix.freebsd && 'freebsd {0}' || 'bash' }}" } }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - parallel:
@@ -38,17 +40,8 @@ jobs:
           tmp="$(cygpath -u "${RUNNER_TEMP}")"
           [[ -d /d ]] && tmp=/d/tmp && mkdir -p "${tmp}"
           echo "TMPDIR=${tmp}" | tee -a "${GITHUB_ENV}"
-      - run: run -s make:test
-        if: matrix.freebsd == ''
-        timeout-minutes: 10
-        # make, not run: runner/run can't see targets created by $(eval)
-      - name: Build and test the ${{ matrix.target }} release binary
-        if: matrix.freebsd == ''
-        timeout-minutes: 10
-        run: make ${{ format('check-dist-{0}', matrix.target) }}
-      - name: Build and test the ${{ matrix.target }} release binary on FreeBSD ${{ matrix.freebsd }}
+      - name: Start FreeBSD ${{ matrix.freebsd }}
         if: matrix.freebsd != ''
-        timeout-minutes: 10
         uses: vmactions/freebsd-vm@811efaaac0668df8bfb8308c3ec997b5ab50037b # v1.6.0
         with:
           release: ${{ matrix.freebsd }}
@@ -56,15 +49,34 @@ jobs:
           prepare: pkg install -y ${{ matrix.pkg }}
           cache-after-prepare: true # Lets later runs skip the package downloads.
           debug-on-error: ${{ vars.DEBUG_ON_ERROR }} # Get a VNC link into a failed VM.
-          run: gmake check-dist-${{ matrix.target }}
-      - name: Build and test the ${{ matrix.target }} release binary with cl
+      - run: run -s make:all
+        if: matrix.freebsd == ''
         timeout-minutes: 10
-        if: runner.os == 'Windows'
+      - run: run -s make:test
+        if: matrix.freebsd == ''
+        timeout-minutes: 10
+        # make, not run: runner/run can't see targets created by $(eval)
+      - name: Build the ${{ matrix.target }} release binary
+        timeout-minutes: 10
+        run: ${{ matrix.gnumake || 'make' }} dist-${{ matrix.target }}
+      - name: Test the ${{ matrix.target }} release binary
+        timeout-minutes: 10
+        run: ${{ matrix.gnumake || 'make' }} check-dist-${{ matrix.target }}
+      - name: Build the ${{ matrix.target }} release binary with cl
+        if: &windows runner.os == 'Windows'
+        timeout-minutes: 10
         shell: pwsh
-        run: |
+        run: &cl |
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
-          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" && make check-dist-${{ matrix.target }} WINDOWS_TOOLCHAIN=cl"
+          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" && make ${env:MAKE_GOAL} WINDOWS_TOOLCHAIN=cl"
           exit $LASTEXITCODE
+        env: { MAKE_GOAL: "dist-${{ matrix.target }}" }
+      - name: Test the ${{ matrix.target }} release binary built with cl
+        if: *windows
+        timeout-minutes: 10
+        shell: pwsh
+        run: *cl
+        env: { MAKE_GOAL: "check-dist-${{ matrix.target }}" }
       - name: Test changes to the compiler and build flags
         if: runner.os == 'Linux' && matrix.freebsd == ''
         run: bash tests/build-configuration.sh
