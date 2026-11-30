@@ -38,7 +38,9 @@ printf '%s\n' "${body}" | awk '
 	}
 	# A row of = or - under text makes it a heading.
 	/^(   |  | )?(=+|-+)[[:space:]]*$/ { flush(); print; next }
-	/^(#|\||>)/ || (text == "" && /^(    |\t)/) { flush(); print; next }
+	# Headings, quotes and table rows may be indented up to three spaces. A wrapped
+	# line that starts with an issue number such as #64 is no heading.
+	/^(   |  | )?(#+([ \t]|$)|\||>)/ || (text == "" && /^(    |\t)/) { flush(); print; next }
 	# A list item starts its own line.
 	/^[[:space:]]*([-*+]|[0-9]+[.)])[[:space:]]/ { flush(); before = ""; text = last = $0; next }
 	{

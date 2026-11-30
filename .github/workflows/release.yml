@@ -163,8 +163,8 @@ jobs:
           mapfile -t files <<< "${BINARIES}"
           files+=(dist/SHA256SUMS dist/envctl.spdx.json)
           ls -l "${files[@]}"
-          # Reads the latest release, so a dry run checks gh's token and repository.
-          gh release view --json tagName,isDraft
+          # A dry run checks gh's token and repository, also when there is no release yet.
+          gh release list --limit 1
           [[ "${GITHUB_EVENT_NAME}" == push ]] || exit 0
           # gh creates a draft, uploads, then publishes. A rerun finishes a draft that
           # an upload failure left; a published release is immutable and stays as it is.
