@@ -2,7 +2,7 @@
 	"$schema": "https://docs.renovatebot.com/renovate-schema.json",
 	"extends": [
 		"config:recommended",
-		"github>kjanat/beepboop//renovate-presets/github-action-node"
+		"github>kjanat/kjanat//configs/renovate-action-node"
 	],
 	"packageRules": [
 		{
