@@ -139,13 +139,14 @@ rshellcheck tests/*.sh install.sh # https://github.com/kjanat/shellcheck-rs
 Every build goes through one Makefile recipe that compiles into `obj/<name>/`.
 The release targets add their own compiler and flags: musl on Linux (`musl-gcc`,
 from `musl-tools` on Debian and Ubuntu), static linking on Windows and FreeBSD,
-and macOS 11 as the minimum. On Windows, a clang that targets MSVC builds with
-the latest Visual Studio's toolchain: the one on `PATH`, else Visual Studio's
-own
-(found with `vswhere`), else LLVM's. Without one, MinGW-w64 does.
-`WINDOWS_TOOLCHAIN=msvc` or `mingw` picks one. `make check-dist-<target>` builds
-`dist/envctl-<target>`, checks its architecture and version, records its
-toolchain for the SBOM, and runs the suite on that file:
+and macOS 11 as the minimum. On Windows, the first toolchain found builds: a
+clang that targets MSVC (on `PATH`, Visual Studio's own, or LLVM's), then
+Visual Studio's `cl` from a developer prompt, then MinGW-w64.
+`WINDOWS_TOOLCHAIN=msvc`, `cl`, or `mingw` picks one.
+
+`make check-dist-<target>` builds `dist/envctl-<target>`, checks its
+architecture and version, records its toolchain for the SBOM, and runs the suite
+on that file:
 
 ```sh
 make check-dist-linux-amd64
