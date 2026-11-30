@@ -194,6 +194,19 @@ the release notes. Each binary's architecture and embedded version are checked
 before upload. Windows ARM64 builds use the MSYS2 CLANGARM64 toolchain; a runner
 with an ARM64 CPU can still have an x64 compiler on its default `PATH`.
 
+The container build reads [the distroless base digest] from the release's
+commit. To update the base for future releases, run
+`oras resolve gcr.io/distroless/static-debian13:nonroot` and commit that digest
+to the file. Rebuilds of pinned releases use their original base
+even after a later release updates the pin. Rebuilds of older releases whose
+commits lack a pin fail before pushing an image.
+
+On Linux with ORAS installed, run `bash tests/docker-base-pin.sh` to build the
+same index twice in local OCI layouts while simulating a move of the upstream
+tag.
+
+[the distroless base digest]: .github/container-base-digest
+
 [`kprint.toml`]: kprint.toml
 [`tests/run.sh`]: tests/run.sh
 [`tests/completions.sh`]: tests/completions.sh

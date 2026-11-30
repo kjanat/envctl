@@ -16,6 +16,8 @@
 # Prints the index digest. With ORAS_OCI_LAYOUT=1, <image> is an OCI image
 # layout directory to try it in. With IMAGE_INFO=<file>, it also writes the
 # base image and its Debian packages there as JSON, for the image SBOM.
+# RELEASE_BASE_IMAGE_DIGEST selects the pin from the release commit. Local
+# builds use the pin next to this script.
 set -euo pipefail
 shopt -s inherit_errexit
 
@@ -26,8 +28,11 @@ image="$1"
 dist="$2"
 shift 2
 base=gcr.io/distroless/static-debian13:nonroot
-# Resolved once, so both images and IMAGE_INFO name the same base even if the tag moves.
-base_digest="$(oras resolve "${base}")"
+base_digest="${RELEASE_BASE_IMAGE_DIGEST-$(<"$(dirname -- "${BASH_SOURCE[0]}")/container-base-digest")}"
+if [[ ! "${base_digest}" =~ ^sha256:[a-f0-9]{64}$ ]]; then
+	echo "Invalid distroless base digest: ${base_digest}" >&2
+	exit 1
+fi
 source_url="${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-kjanat/envctl}"
 # OCI annotations on the index and every manifest, and labels in the images'
 # configs. OCI_VERSION, OCI_REVISION, and OCI_CREATED add the release's, when set.

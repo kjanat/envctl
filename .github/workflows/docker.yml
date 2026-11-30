@@ -89,6 +89,12 @@ jobs:
           # The release's commit and its time label the image, so a rerun keeps its digest.
           commit="$(gh api "repos/${R}/commits/${REV}")"
           OCI_REVISION="$(jq -r .sha <<< "${commit}")"
+          if ! RELEASE_BASE_IMAGE_DIGEST="$(gh api -H 'Accept: application/vnd.github.raw+json' \
+            "repos/${R}/contents/.github/container-base-digest?ref=${OCI_REVISION}")"; then
+            echo "::error::Could not read the base image pin from release commit ${OCI_REVISION}."
+            exit 1
+          fi
+          export RELEASE_BASE_IMAGE_DIGEST
           OCI_CREATED="$(jq -r .commit.committer.date <<< "${commit}")"
           export OCI_VERSION="${version}" OCI_REVISION OCI_CREATED
           digest="$(.github/docker-index.sh "${I}" dist "${tags[@]}")"
