@@ -95,7 +95,7 @@ jobs:
             exit 1
           }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with: { path: dist, merge-multiple: true }
+        with: { path: dist, merge-multiple: true, pattern: envctl-* }
       # pyspdxtools checks the SBOM before anything signs it, at the version .tool-versions sets.
       - name: Install spdx-tools
         uses: kjanat/mise-action@ba8cdde9e7e3d26d190654d59b29bfeef2fb285c # v6
@@ -103,7 +103,7 @@ jobs:
       - name: Checksums and SBOM
         run: run -s checksums sbom
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with: { if-no-files-found: error, name: release, path: dist/ }
+        with: { if-no-files-found: error, name: release, path: dist/, overwrite: true }
       - name: Attest build provenance
         if: *release
         id: attest
