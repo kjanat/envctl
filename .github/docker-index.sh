@@ -12,7 +12,7 @@
 # executable, and ORAS unpacks it; the base's layers have no file name, so ORAS
 # skips them.
 #
-# Usage: docker-index.sh <image> <dist dir> <tag>... (logged in with oras)
+# Usage: docker-index.sh <image> <dist dir> (logged in with oras)
 # Prints the index digest. With ORAS_OCI_LAYOUT=1, <image> is an OCI image
 # layout directory to try it in. With IMAGE_INFO=<file>, it also writes the
 # base image and its Debian packages there as JSON, for the image SBOM.
@@ -24,7 +24,6 @@ push_flags=()
 
 image="$1"
 dist="$2"
-shift 2
 base=gcr.io/distroless/static-debian13:nonroot
 # Resolved once, so both images and IMAGE_INFO name the same base even if the tag moves.
 base_digest="$(oras resolve "${base}")"
@@ -216,10 +215,8 @@ jq -n --argjson manifests "${manifests}" --argjson annotations "${annotations}" 
   annotations: $annotations
 }' >"${work}/index.json"
 jq . "${work}/index.json" >&2
-oras manifest push "${push_flags[@]}" --media-type "${oci_index}" "${image}:$1" "${work}/index.json" >/dev/null
-for tag in "${@:2}"; do
-	oras tag "${push_flags[@]}" "${image}:$1" "${tag}" >/dev/null
-done
+index_digest="$(digest "${work}/index.json")"
+oras manifest push "${push_flags[@]}" --media-type "${oci_index}" "${image}@${index_digest}" "${work}/index.json" >/dev/null
 
 if [[ -n "${IMAGE_INFO:-}" ]]; then
 	[[ "${base}" =~ -(debian)([0-9]+): ]]
@@ -233,4 +230,4 @@ if [[ -n "${IMAGE_INFO:-}" ]]; then
         | unique)
     }' >"${IMAGE_INFO}"
 fi
-digest "${work}/index.json"
+printf '%s\n' "${index_digest}"
