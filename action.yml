@@ -1,23 +1,23 @@
 ---
 name: Setup envctl
-description: Build envctl from this action's source, or install a checksum-verified release, and add it to PATH.
+description: Build or download envctl and add it to PATH
 inputs:
   version:
-    description: "Empty to build the source this action ref points to, or latest or a release tag to download that release."
+    description: Release to download, e.g. latest or v0.9.0. Builds from source by default.
     default: ""
   token:
-    description: Unused. Releases download from their public URLs without a token.
+    description: Unused
     default: ""
     deprecationMessage: The token input is no longer used and will be removed.
 outputs:
   version:
-    description: Version the installed binary reports.
+    description: Installed version
   path:
-    description: Full path to the installed executable.
+    description: Path to the executable
   sha256:
-    description: SHA-256 of the installed executable; a download matched the release's SHA256SUMS.
+    description: SHA-256 of the executable
   source:
-    description: built or downloaded.
+    description: Whether envctl was built or downloaded
 runs:
   using: node24
   main: action.mjs

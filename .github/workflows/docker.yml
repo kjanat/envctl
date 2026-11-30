@@ -6,7 +6,7 @@ on:
         type: string
         required: true
       artifact:
-        description: "This run's artifact holding the binaries and SHA256SUMS."
+        description: Artifact with the binaries and SHA256SUMS
         type: string
         required: true
       publish:
@@ -15,11 +15,11 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Published release to build the image from, such as v0.8.1."
+        description: Release, e.g. v0.8.1
         type: string
         required: true
       publish:
-        description: "Push, sign, and attest. Unticked, the image goes to a registry inside the job."
+        description: Publish to GHCR and Docker Hub
         type: boolean
         default: false
 permissions: { contents: read }
