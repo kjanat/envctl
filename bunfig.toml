@@ -1,0 +1,8 @@
+#:schema https://www.schemastore.org/bunfig.json
+
+install.lockfile.save    = false
+install.auto             = true
+install.security.scanner = "@socketsecurity/bun-security-scanner"
+test.onlyFailures        = true
+telemetry                = false
+run.noOrphans            = true

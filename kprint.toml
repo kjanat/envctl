@@ -36,7 +36,11 @@ preferSingleLine = true
 proseWrap        = "always"
 
 [markdown]
-textWrap = "always"
+"codeBlock.preserveIndentation" = true
+"codeBlock.useTabs"             = false
+hardBreakKind                   = "doubleSpace"
+textWrap                        = "maintainAndWrap"
+wrapCodeSpans                   = false
 
 [typescript]
 useTabs   = true
@@ -52,13 +56,5 @@ IndentWidth  = 4
 TabWidth     = 4
 ColumnLimit  = 100
 
-# [exec]
-# cwd = "${configDir}"
-#
-# [[exec.commands]]
-# command       = {
-#   executable = "clang-format",
-#   args       = ["--assume-filename", "{{file_path}}"],
-# }
-# exts          = ["c", "cc", "cpp", "cxx", "h", "hh", "hpp", "hxx", "m", "mm"]
-# cacheKeyFiles = [".clang-format"]
+# [docker]
+# associations = ["!docker.yml"]

@@ -2,43 +2,80 @@ name: ci
 on: { push: { branches: [master] }, pull_request: { branches: [master] } }
 permissions: { contents: read }
 defaults: { run: { shell: bash } }
-env: { RUNNER_RUNNER: make }
+env: { RUNNER_SOURCE: make }
 jobs:
   build:
-    name: ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
+    name: ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
-    strategy: { matrix: { os: [ubuntu-26.04, macos-26, windows-2025-vs2026] }, fail-fast: false }
+    strategy:
+      fail-fast: false
+      # Each runner, the release target it builds, and what it installs first.
+      # The Makefile holds everything else about the target.
+      # pretty-yaml-ignore
+      matrix:
+        include:
+          - { runner: macos-26,       target: darwin-arm64,  brew: fish bash          }
+          - { runner: ubuntu-26.04,   target: linux-amd64,   apt: zsh fish musl-tools }
+          - { runner: windows-latest, target: windows-amd64, shells: bash             }
+    env: { COMPLETIONS_SHELLS: "${{ matrix.shells || 'bash zsh fish' }}" }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: kjanat/runner@b32ea932a1813ae0be44e755c16df9f9f5ca86a4 # v0.28.0
-      - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y zsh fish
-      # bash 3.2 ships with macOS and cannot run tests/completions.sh.
-      - if: runner.os == 'macOS'
-        run: brew untap aws/tap && brew install fish bash
-      - run: run test
-        env: { COMPLETIONS_SHELLS: "${{ runner.os == 'Windows' && 'bash' || 'bash zsh fish' }}" }
+      - parallel:
+          - uses: kjanat/runner@b32ea932a1813ae0be44e755c16df9f9f5ca86a4 # v0.28.0
+          - name: Install ${{ matrix.apt }}
+            if: matrix.apt != ''
+            run: sudo apt-get update && sudo apt-get install -y ${{ matrix.apt }}
+          - name: Install ${{ matrix.brew }}
+            if: matrix.brew != '' # bash 3.2 ships with macOS and cannot run tests/completions.sh.
+            run: brew untap aws/tap && brew install ${{ matrix.brew }}
+      - run: run -s make:test
+        # make, not run: runner/run can't see targets created by $(eval)
+      - name: Build and test the ${{ matrix.target }} release binary
+        run: make ${{ format('check-dist-{0}', matrix.target) }}
       - name: Check macOS deployment target
         if: runner.os == 'macOS'
-        run: |
-          run dist-darwin-arm64
-          vtool -show-build dist/envctl-darwin-arm64
-          minos=$(vtool -show-build dist/envctl-darwin-arm64 | awk '$1 == "minos" { print $2 }')
+        run: minos=$(vtool -show-build dist/envctl-darwin-arm64 | tee /dev/stderr | awk '$1 == "minos" { print $2 }');
           test "${minos}" = 11.0
+
+  # How users install envctl, each on a fresh checkout. Nothing is built there
+  # yet, so the setup action's build from source really compiles.
+  install:
+    name: install (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    strategy: { fail-fast: false, matrix: { runner: [macos-26, ubuntu-26.04, windows-latest] } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Test setup action
-        run: node --test tests/*.test.mjs
-      - name: Install latest release
-        id: setup
-        uses: ./
-      - name: Check installed version
+        run: npm run test
+      - name: Build envctl with the setup action
+        id: built
+        uses: $/
+      - name: Download the latest release with the setup action
+        id: downloaded
+        uses: $/
+        with: { version: latest }
+      # The later install comes first on PATH.
+      - name: Check both installs
         run: |
-          actual_version=$(envctl --version)
-          test "${actual_version}" = "${EXPECTED_VERSION}"
-        env: { EXPECTED_VERSION: "${{ steps.setup.outputs.version }}" }
+          test "$('${{ steps.built.outputs.path }}' --version)" = '${{ steps.built.outputs.version }}'
+          test '${{ steps.built.outputs.source }}' = built
+          test "$(envctl --version)" = '${{ steps.downloaded.outputs.version }}'
+          test '${{ steps.downloaded.outputs.source }}' = downloaded
+      - name: Install with install.sh, downloading and building from source
+        run: |
+          ENVCTL_INSTALL_DIR="${RUNNER_TEMP}/download" sh install.sh
+          test "$("${RUNNER_TEMP}/download/envctl" --version)" = '${{ steps.downloaded.outputs.version }}'
+          ENVCTL_FROM_SOURCE=1 ENVCTL_INSTALL_DIR="${RUNNER_TEMP}/source" sh install.sh
+          test "$("${RUNNER_TEMP}/source/envctl" --version)" = '${{ steps.downloaded.outputs.version }}'
+
   freebsd:
     uses: $/.github/workflows/freebsd.yml
+
   actionlint:
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    steps: [{ uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 }, { uses: kjanat/actionlint@722799fa4b8cc6734debb97bae24aca9e0dbaf59 }]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: kjanat/actionlint@220b76cfa568e00ed8b3c476898f849a722b88e2 # v1.17.1

@@ -10,7 +10,9 @@ const expectedVersion = process.argv[3] || process.env.GITHUB_REF_NAME;
 if (!expectedVersion) throw new Error("An expected release version is required");
 const match = /^envctl-(linux|darwin|windows|freebsd)-(amd64|arm64)(\.exe)?$/.exec(basename(file));
 if (!match || (match[1] === "windows") !== Boolean(match[3])) throw new Error("Unexpected release artifact name");
-verifyArchitecture(readFileSync(file), { os: match[1], arch: match[2] });
+// The pattern above admits only these names.
+const target = /** @type {import("#github/architecture.mjs").Target} */ ({ os: match[1], arch: match[2] });
+verifyArchitecture(readFileSync(file), target);
 const version = execFileSync(file, ["--version"], { encoding: "utf8" }).trim();
 if (version !== expectedVersion) throw new Error(`Unexpected artifact version: ${version}`);
 console.log(`Verified ${basename(file)}: architecture and version ${version}`);

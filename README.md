@@ -1,5 +1,6 @@
 # envctl
 
+[![GitHub release](https://img.shields.io/github/v/release/kjanat/envctl?logo=github&logoColor=white&label=release&labelColor=181717&color=black)](https://github.com/kjanat/envctl/releases/latest)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/kjanat/envctl/badge)](https://scorecard.dev/viewer/?uri=github.com/kjanat/envctl)
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/17271/badge)](https://www.bestpractices.dev/projects/17271)
 
@@ -26,29 +27,86 @@ curl -fsSL https://raw.githubusercontent.com/kjanat/envctl/master/install.sh | s
 ```
 
 [`install.sh`] picks the release asset for your OS and architecture, checks it
-against `SHA256SUMS`, and installs to `~/.local/bin`. Override with
-`ENVCTL_INSTALL_DIR` and `ENVCTL_VERSION`.
+against `SHA256SUMS`, and installs to `~/.local/bin`. Where no release binary
+exists, it builds that release from source with GNU make and a C11 compiler.
+Override with `ENVCTL_INSTALL_DIR` and `ENVCTL_VERSION`, set
+`ENVCTL_FROM_SOURCE=1` to always build, or `ENVCTL_ATTEST=1` to also verify the
+binary's build provenance with `gh`.
 
-Prefer to pick the asset yourself? [GitHub Releases] carries `linux-amd64`,
-`linux-arm64`, `darwin-amd64`, `darwin-arm64`, `windows-amd64`, and
-`windows-arm64`, each with a build provenance attestation:
+### Release binaries
+
+[GitHub Releases] carries `linux-{amd64,arm64}`, `darwin-{amd64,arm64}`,
+`windows-{amd64,arm64}`, and `freebsd-amd64`, with `SHA256SUMS`, an SPDX SBOM,
+and build provenance attestations.  
+The Linux binaries link musl statically, so they run on any distribution.
+
+<details>
+<summary>Download and verify a binary by hand</summary>
 
 ```sh
 gh release download -R kjanat/envctl \
-	--pattern envctl-linux-amd64 --output ~/.local/bin/envctl
+  --pattern envctl-linux-amd64 --output ~/.local/bin/envctl
 chmod +x ~/.local/bin/envctl
 gh attestation verify ~/.local/bin/envctl --repo kjanat/envctl
 ```
 
-Each release also carries `envctl.spdx.json`, an SPDX 2.3 SBOM with every
-binary's checksums, attested for the same binaries:
+`envctl.spdx.json` is an SPDX 2.3 SBOM with every binary's checksums, attested
+for the same binaries:
 
 ```sh
 gh attestation verify ~/.local/bin/envctl --repo kjanat/envctl \
-	--predicate-type https://spdx.dev/Document/v2.3
+  --predicate-type https://spdx.dev/Document/v2.3
 ```
 
-From source, with any C11 compiler:
+</details>
+
+### Container image
+
+`ghcr.io/kjanat/envctl`, also on Docker Hub as `kjanat/envctl`, runs envctl in
+Docker on `linux/amd64` and `linux/arm64`, and [ORAS] pulls the binary for any
+platform from the same tag:
+
+```sh
+docker run --rm -i ghcr.io/kjanat/envctl redact --no-env <build.log
+sudo oras pull -o / --platform darwin/arm64 ghcr.io/kjanat/envctl:0.8.1
+```
+
+<details>
+<summary>Tags, writing files, installing without root, and attestations</summary>
+
+The image is distroless with the static Linux build. Each release is tagged by
+its version, such as `0.8.1`; the latest also moves `0.8`, `0`, and `latest`. It
+runs as a non-root user in `/work`, so mount the directory and pass your user ID
+for commands that write files:
+
+```sh
+docker run --rm -v "${PWD}:/work" --user "$(id -u):$(id -g)" \
+  ghcr.io/kjanat/envctl set .env DEBUG 1
+```
+
+ORAS unpacks every platform's binary as an executable `./usr/local/bin/envctl`
+(`envctl.exe` on Windows), which `-o /` puts in `/usr/local/bin`. ORAS has no
+other install location, so for `~/.local/bin` pull to a temporary directory:
+
+```sh
+tmp="$(mktemp -d)"
+oras pull -o "${tmp}" --platform darwin/arm64 ghcr.io/kjanat/envctl:0.8.1
+install -m 0755 "${tmp}/usr/local/bin/envctl" ~/.local/bin/envctl && rm -rf "${tmp}"
+```
+
+Both registries serve the same index by the same digest. It has build provenance
+and an SBOM of the image and its Debian base packages as attestations on GitHub,
+not in the registry:
+
+```sh
+gh attestation verify oci://ghcr.io/kjanat/envctl:0.8.1 --repo kjanat/envctl
+```
+
+</details>
+
+### From source
+
+With any C11 compiler:
 
 ```sh
 git clone https://github.com/kjanat/envctl.git && cd envctl && make && make install
@@ -58,24 +116,40 @@ git clone https://github.com/kjanat/envctl.git && cd envctl && make && make inst
 completion scripts under `PREFIX` (`~/.local` by default). `make test` runs the
 suite.
 
-In GitHub Actions, use the root setup action to install the latest stable
-release and put `envctl` on `GITHUB_PATH` for subsequent steps:
+### GitHub Actions
+
+The root setup action builds `envctl` from the source its `uses:` ref points to
+and puts it on `GITHUB_PATH` for later steps:
 
 ```yaml
 - uses: kjanat/envctl@<SHA>
 - run: envctl --version
 ```
 
-The action downloads the binary and the release's `SHA256SUMS` from the public
-release URLs and checks the binary against it before running it or changing
-`GITHUB_PATH`. It makes no GitHub API requests and needs neither a token nor the
-GitHub CLI. Set `with: { version: v0.7.0 }` to select an exact release. The
-`version` and `path` outputs identify the installed release and executable. To
-also check build provenance, run `gh attestation verify` on the `path` output.
+<details>
+<summary>Building, downloading, inputs, and outputs</summary>
+
+The runner already fetched the source to run the action, so building it needs
+only `make` and a C compiler, which GitHub's Linux, macOS, and Windows x64
+runners have, and no network. Where the build fails, the action downloads the
+release that ref is tagged as instead, or the latest release.
+
+Set `with: { version: latest }` or `with: { version: v0.7.0 }` to download a
+release instead of building. The action fetches the binary and the release's
+`SHA256SUMS` from the public release URLs and checks the binary against it
+before running it or changing `GITHUB_PATH`. It makes no GitHub API requests and
+needs neither a token nor the GitHub CLI.
+
+The `version`, `path`, and `sha256` outputs identify the installed executable,
+and `source` says whether it was `built` or `downloaded`. To also check the
+build
+provenance of a download, run `gh attestation verify` on the `path` output.
+
+</details>
 
 ## Commands
 
-```text
+```console
 envctl set     [file] <KEY> [VALUE]   create or replace a key
 envctl get     [file] <KEY>           print the active value
 envctl disable [file] <KEY>           comment a key out, keep its value
@@ -111,17 +185,16 @@ and agent output stop leaking:
 npm run build 2>&1 | envctl redact
 ```
 
-This is presentation hygiene, not a security boundary. See
-[SECURITY.md](SECURITY.md).
+This is presentation hygiene, not a security boundary. See [SECURITY.md].
 
 ## Documentation
 
-| Page                                | Contents                                                            |
-| ----------------------------------- | ------------------------------------------------------------------- |
-| [Commands](docs/commands.md)        | Every command and flag, file format, exit codes, guarantees         |
-| [Redaction](docs/redaction.md)      | When masking is on, what counts as a secret, filter mode            |
-| [Shell integration](docs/shells.md) | Completions for four shells, PowerShell cmdlets                     |
-| [Recipes](docs/recipes.md)          | Rotate a secret, mask CI output, compare two env files, and friends |
+| Page                | Contents                                                            |
+| ------------------- | ------------------------------------------------------------------- |
+| [Commands]          | Every command and flag, file format, exit codes, guarantees         |
+| [Redaction]         | When masking is on, what counts as a secret, filter mode            |
+| [Shell integration] | Completions for four shells, PowerShell cmdlets                     |
+| [Recipes]           | Rotate a secret, mask CI output, compare two env files, and friends |
 
 `man envctl` carries the full reference offline, and `envctl <cmd> --help`
 prints one command with only the flags it accepts.
@@ -134,7 +207,7 @@ it, so a flag cannot exist without the documentation knowing about it. The man
 page is regenerated by `make man`, and `make test` fails when the checked-in
 copy no longer matches.
 
-Development and release workflow: [CONTRIBUTING.md].\
+Development and release workflow: [CONTRIBUTING.md].  
 Threat model and vulnerability reporting: [SECURITY.md].
 
 ## License
@@ -144,5 +217,12 @@ Threat model and vulnerability reporting: [SECURITY.md].
 [CONTRIBUTING.md]: CONTRIBUTING.md
 [LICENSE]: LICENSE
 [SECURITY.md]: SECURITY.md
+[ORAS]: https://oras.land
 [`install.sh`]: install.sh
 [GitHub Releases]: https://github.com/kjanat/envctl/releases
+[Commands]: docs/commands.md
+[Redaction]: docs/redaction.md
+[Shell integration]: docs/shells.md
+[Recipes]: docs/recipes.md
+
+<!-- markdownlint-disable-file no-inline-html -->

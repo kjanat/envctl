@@ -9,13 +9,20 @@
 	"scripts": {
 		"fmt": "kfmt",
 		"prepare": "kprint schema >kprint.schema.json",
-		"typecheck": "tsrs --noEmit --allowJs --checkJs"
+		"renovate": "npx -y --allow-remote=all renovate@https://pkg.pr.new/kjanat/renovate/renovate@refactor/dreamcli",
+		"test": "node --test tests/*.test.mjs",
+		"typecheck": "tsrs --noEmit"
 	},
 	"devDependencies": {
 		"@kjanat/fmt": "latest",
+		"@socketsecurity/bun-security-scanner": "^1",
+		"@types/node": "^24",
 		"tsrs": "latest"
 	},
-	"trustedDependencies": [
-		"@kprint/kprint"
-	]
+	"devEngines": {
+		"packageManager": {
+			"name": "bun",
+			"onFail": "ignore"
+		}
+	}
 }

@@ -19,3 +19,5 @@
 !/src/**/*.h
 !/src/**/*.c
 /kprint.schema.json
+.docker-test/
+/obj/

@@ -1,0 +1,19 @@
+[output]
+timing          = true
+replay.failure  = "grouped"
+replay.success  = "grouped"
+groups          = true
+parallel.buffer = true
+progress        = true
+summary         = true
+warnings        = false
+errors          = true
+
+[chain]
+on_fail = "wait"
+
+[tasks]
+test.source                 = "make"
+fmt.source                  = "make"
+renovate.pm                 = "bun"
+renovate.runtime.javascript = "bun"

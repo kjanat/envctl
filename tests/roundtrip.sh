@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-bin=${1:?usage: roundtrip.sh <path-to-envctl>}
+# The binary under test, from the first argument or ENVCTL.
+bin=${1:-${ENVCTL:?usage: roundtrip.sh <path-to-envctl>, or set ENVCTL}}
 [[ ${bin} == /* || ${bin} == [A-Za-z]:* ]] || bin=${PWD}/${bin}
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 work=$(mktemp -d)
