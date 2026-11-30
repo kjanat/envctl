@@ -198,22 +198,8 @@ static size_t actions_expression(const char *b, size_t bn) {
 	return 0;
 }
 
-static size_t actions_expression_filling_whole_value(const char *b, size_t bn) {
-	size_t x = actions_expression(b, bn);
-	if (!x || x == bn)
-		return x;
-	unsigned char c = (unsigned char)b[x];
-	if (c == ',' || c == '&') {
-		size_t j = x + 1;
-		unsigned char after = j < bn ? (unsigned char)b[j] : 0;
-		if (!after || isspace(after) || (c == '&' && after == '&'))
-			return x;
-		while (c == '&' && j < bn &&
-		       (isalnum((unsigned char)b[j]) || (b[j] && strchr("_-.[]", b[j]))))
-			j++;
-		return c == '&' && j > x + 1 && j < bn && b[j] == '=' ? x : 0;
-	}
-	return isspace(c) || strchr(";#\"'`)]}>", c) ? x : 0;
+static int whole_actions_expression(const char *b, size_t bn) {
+	return bn != 0 && actions_expression(b, bn) == bn;
 }
 
 static int pathish_key_suffix(const char *k) {
@@ -698,6 +684,37 @@ static int query_string_shape(const char *b, size_t bn) {
 	return pairs > 0;
 }
 
+/* The length of `${{ ... }}` at in, safe or not; braces inside '...' don't close it. */
+static size_t actions_expression_span(const char *in, size_t n) {
+	if (!mem_prefix(in, n, "${{"))
+		return 0;
+	int quoted = 0;
+	for (size_t i = 3; i < n; i++) {
+		if (in[i] == '\'')
+			quoted = !quoted;
+		else if (!quoted && in[i] == '}' && i + 1 < n && in[i + 1] == '}')
+			return i + 2;
+	}
+	return n;
+}
+
+static size_t url_parameter_end(const char *b, size_t bn, size_t start) {
+	size_t end = start;
+	while (end < bn) {
+		size_t expression = b[end] == '$' ? actions_expression_span(b + end, bn - end) : 0;
+		if (expression)
+			end += expression;
+		else if (isspace((unsigned char)b[end]) || b[end] == '&' || b[end] == ';' || b[end] == '#')
+			break;
+		else
+			end++;
+	}
+	return end;
+}
+
+static const char *value_body_n(const char *raw, size_t n, size_t *len);
+static int is_redaction_marker(const char *b, size_t bn);
+
 static int url_sensitive_param(const char *b, size_t bn) {
 	static const struct {
 		const char *name;
@@ -731,40 +748,101 @@ static int url_sensitive_param(const char *b, size_t bn) {
 		return 0;
 	}
 	while (start < bn) {
-		size_t end = start;
-		while (end < bn && b[end] != '&' && b[end] != ';')
-			end++;
+		size_t end = url_parameter_end(b, bn, start);
 		size_t eq = start;
 		while (eq < end && b[eq] != '=')
 			eq++;
 		if (eq < end) {
 			size_t nn = eq - start, vn = end - eq - 1;
+			const char *value = b + eq + 1;
+			if (!schemed)
+				value = value_body_n(value, vn, &vn);
 			for (int i = 0; names[i].name; i++) {
 				if (!schemed && !names[i].bare)
 					continue;
 				if (strlen(names[i].name) != nn || !mem_prefix_ci(b + start, nn, names[i].name))
 					continue;
-				if (vn >= 8 && !is_trivial_value(b + eq + 1, vn) &&
-				    !actions_expression_filling_whole_value(b + eq + 1, vn))
+				if (vn >= 8 && !is_trivial_value(value, vn) &&
+				    !whole_actions_expression(value, vn) && !is_redaction_marker(value, vn))
 					return 1;
 				break;
 			}
 		}
+		if (end < bn && (b[end] == '#' || isspace((unsigned char)b[end])))
+			break;
 		start = end + 1;
 	}
 	return 0;
 }
 
-static int conn_string_at(const char *b, size_t bn, size_t i) {
+static size_t shell_word_end(const char *in, size_t n, size_t i, char enclosing);
+static char enclosing_quote(const char *in, size_t i);
+static size_t connection_string_field_end(const char *b, size_t bn, size_t start);
+static int is_keychar(unsigned char c);
+
+static size_t connection_string_password_key_length(const char *b, size_t bn) {
 	static const char *const names[] = {
 	    "password=", "pwd=", "sslkey=", "sslpassword=", "accountkey=", "sharedaccesskey=", NULL,
 	};
-	for (int n = 0; names[n]; n++) {
-		size_t ln = strlen(names[n]);
-		if (mem_prefix_ci(b + i, bn - i, names[n]) && i + ln < bn)
-			return !actions_expression_filling_whole_value(b + i + ln, bn - i - ln);
+	for (int i = 0; names[i]; i++) {
+		if (mem_prefix_ci(b, bn, names[i]))
+			return strlen(names[i]);
 	}
 	return 0;
+}
+
+static int follows_connection_string_field(const char *b, size_t start) {
+	while (start && isspace((unsigned char)b[start - 1]))
+		start--;
+	if (!start || b[start - 1] != ';')
+		return 0;
+	size_t i = start - 1;
+	while (i && b[i - 1] != ';' && b[i - 1] != '=')
+		i--;
+	if (!i || b[i - 1] != '=')
+		return 0;
+	size_t key_end = --i;
+	while (i && is_keychar((unsigned char)b[i - 1]))
+		i--;
+	return i != key_end;
+}
+
+static size_t assignment_expression_end(const char *b, size_t bn, size_t key_start,
+                                        size_t value_start, size_t expression_end) {
+	size_t prefix_len = value_start - key_start;
+	if (mem_find(b + key_start, prefix_len, "://") && memchr(b + key_start, '?', prefix_len))
+		return url_parameter_end(
+		    b, shell_word_end(b, bn, expression_end, enclosing_quote(b, key_start)),
+		    expression_end);
+	if (connection_string_password_key_length(b + key_start, prefix_len) == prefix_len &&
+	    follows_connection_string_field(b, key_start))
+		return connection_string_field_end(b, bn, expression_end);
+	return shell_word_end(b, bn, expression_end, enclosing_quote(b, key_start));
+}
+
+static size_t connection_string_field_end(const char *b, size_t bn, size_t start) {
+	size_t end = start;
+	while (end < bn && b[end] != ';')
+		end++;
+	while (end > start && isspace((unsigned char)b[end - 1]))
+		end--;
+	return end;
+}
+
+static int conn_string_at(const char *b, size_t bn, size_t i) {
+	size_t key_len = connection_string_password_key_length(b + i, bn - i);
+	if (!key_len || i + key_len == bn)
+		return 0;
+	size_t start = i + key_len, end = connection_string_field_end(b, bn, start);
+	size_t value_len;
+	const char *value = value_body_n(b + start, end - start, &value_len);
+	/* A leading assignment with no separate field also occurs in shell
+	 * commands. Its next shell word does not belong to the password. */
+	size_t expression = i == 0 && end == bn ? actions_expression(value, value_len) : 0;
+	if (expression && shell_word_end(value, value_len, expression, 0) == expression)
+		return 0;
+	return value_len && !whole_actions_expression(value, value_len) &&
+	       !is_redaction_marker(value, value_len);
 }
 
 static int conn_string_secret(const char *b, size_t bn) {
@@ -946,8 +1024,6 @@ const char *value_body(const char *raw, size_t *len) {
 }
 
 static int is_text_delim(unsigned char c);
-static size_t end_of_text_joined_to_value(const char *in, size_t n, size_t i);
-static int is_keychar(unsigned char c);
 static char *key_run(const char *s, size_t n);
 static char *tail_key_run(const char *s, size_t n);
 static int should_mask_body(const char *key, const char *b, size_t bn, int deep);
@@ -968,7 +1044,8 @@ static int assigned_secret(const char *b, size_t bn) {
 	size_t vs = assign_split(b, bn, &key);
 	if (!key)
 		return 0;
-	if (actions_expression_filling_whole_value(b + vs, bn - vs)) {
+	size_t expression = actions_expression(b + vs, bn - vs);
+	if (expression && assignment_expression_end(b, bn, 0, vs, vs + expression) == vs + expression) {
 		free(key);
 		return 0;
 	}
@@ -999,13 +1076,9 @@ static int embedded_secret_token(const char *b, size_t bn) {
 		if (eqp) {
 			size_t vs = (size_t)(eqp - b) + 1;
 			size_t vx = actions_expression(b + vs, bn - vs);
-			if (vx && actions_expression_filling_whole_value(b + vs, bn - vs)) {
-				p = vs + vx;
-				continue;
-			}
 			if (vx) {
 				trim_floor = vs + vx;
-				p = end_of_text_joined_to_value(b, bn, trim_floor);
+				p = assignment_expression_end(b, bn, s, vs, trim_floor);
 			}
 		}
 		size_t te = p;
@@ -1028,7 +1101,7 @@ static int is_redaction_marker(const char *b, size_t bn) {
 }
 
 static int should_mask_body(const char *key, const char *b, size_t bn, int deep) {
-	if (bn && actions_expression(b, bn) == bn)
+	if (whole_actions_expression(b, bn))
 		return 0;
 	if (is_redaction_marker(b, bn))
 		return 0;
@@ -1240,27 +1313,6 @@ static int is_text_delim(unsigned char c) {
 
 static int is_keychar(unsigned char c) { return isalnum(c) || c == '_' || c == '-'; }
 
-static size_t end_of_text_joined_to_value(const char *in, size_t n, size_t i) {
-	while (i < n) {
-		unsigned char c = (unsigned char)in[i];
-		if (c == '\\' && i + 1 < n) {
-			i += 2;
-		} else if (c == ',' && i + 1 < n && !is_text_delim((unsigned char)in[i + 1])) {
-			size_t j = i + 1;
-			while (j < n && !is_text_delim((unsigned char)in[j]))
-				j++;
-			if (in[j - 1] == ':')
-				break;
-			i = j;
-		} else if (is_text_delim(c)) {
-			break;
-		} else {
-			i++;
-		}
-	}
-	return i;
-}
-
 static int escaped_blank_at(const char *in, size_t s, size_t p) {
 	return p > s && in[p - 1] == '\\' && (in[p] == ' ' || in[p] == '\t');
 }
@@ -1311,10 +1363,18 @@ static int authz_run(const char *s, size_t n, size_t min) {
 	return 1;
 }
 
+static size_t closed_actions_expression_span(const char *in, size_t n);
+
 static int unbalanced_closer(const char *v, size_t n) {
 	long curly = 0, square = 0;
 	int string = 0, escape = 0;
 	for (size_t i = 0; i < n; i++) {
+		size_t expression =
+		    !string && v[i] == '$' ? closed_actions_expression_span(v + i, n - i) : 0;
+		if (expression) {
+			i += expression - 1;
+			continue;
+		}
 		if (string) {
 			if (escape)
 				escape = 0;
@@ -1725,24 +1785,86 @@ static const char *closing_quote_after(const char *in, size_t n, size_t open) {
 	return memchr(in + open + 1, in[open], n - open - 1);
 }
 
-static size_t shell_word_end_after_closing_quote(const char *in, size_t n, size_t i) {
-	if (i >= n)
-		return i;
-	unsigned char first = (unsigned char)in[i];
-	int prose_punctuation = first == ':' || (first && strchr(".!?", first) &&
-	                                         (i + 1 >= n || isspace((unsigned char)in[i + 1])));
-	if (first != '"' && first != '\'' && (is_text_delim(first) || prose_punctuation))
-		return i;
+/* Like actions_expression_span, but 0 when the expression never closes. */
+static size_t closed_actions_expression_span(const char *in, size_t n) {
+	size_t span = actions_expression_span(in, n);
+	return span >= 5 && mem_prefix(in + span - 2, 2, "}}") ? span : 0;
+}
+
+static int shell_assignment_follows_ampersand(const char *in, size_t n, size_t ampersand) {
+	size_t start = ampersand + 1;
+	if (start == n || !(isalpha((unsigned char)in[start]) || in[start] == '_'))
+		return 0;
+	size_t end = start + 1;
+	while (end < n && (isalnum((unsigned char)in[end]) || in[end] == '_'))
+		end++;
+	return end < n && in[end] == '=';
+}
+
+/* mask_tokens asks about one line at rising offsets; this resumes from its last answer. */
+struct quote_scan {
+	const char *in;
+	size_t pos, next;
+	char open;
+};
+static struct quote_scan quote_scan;
+
+/* The quote left open before i, if i sits inside a quoted shell argument. */
+static char enclosing_quote(const char *in, size_t i) {
+	size_t j = 0;
+	char open = 0;
+	if (in == quote_scan.in && i >= quote_scan.pos) {
+		j = quote_scan.next;
+		open = quote_scan.open;
+	}
+	for (; j < i; j++) {
+		if (in[j] == '\\' && open != '\'')
+			j++;
+		else if (!open && (in[j] == '"' || in[j] == '\''))
+			open = in[j];
+		else if (in[j] == open)
+			open = 0;
+	}
+	if (in == quote_scan.in && i >= quote_scan.pos) {
+		quote_scan.pos = i;
+		quote_scan.next = j;
+		quote_scan.open = open;
+	}
+	return open;
+}
+
+static size_t shell_word_end(const char *in, size_t n, size_t i, char enclosing) {
+	/* Inside a quoted argument, the value runs to a blank or the closing quote;
+	 * `|`, `;`, and `&` there are literal. */
+	while (enclosing && i < n && in[i] != enclosing && !isspace((unsigned char)in[i])) {
+		size_t expression = in[i] == '$' ? actions_expression_span(in + i, n - i) : 0;
+		int escaped = in[i] == '\\' && i + 1 < n &&
+		              (enclosing == '"' || in[i + 1] == ' ' || in[i + 1] == '\t');
+		i += expression ? expression : escaped ? 2 : 1;
+	}
+	if (enclosing) {
+		if (i == n || in[i] != enclosing)
+			return i;
+		size_t after = shell_word_end(in, n, i + 1, 0);
+		return after > i + 1 ? after : i;
+	}
 	while (i < n) {
 		unsigned char c = (unsigned char)in[i];
-		if (c == '\\' && i + 1 < n) {
+		unsigned char next = i + 1 < n ? (unsigned char)in[i + 1] : 0;
+		size_t expression = c == '$' ? actions_expression_span(in + i, n - i) : 0;
+		if (expression) {
+			i += expression;
+		} else if (c == '\\' && next) {
 			i += 2;
 		} else if (c == '"' || c == '\'') {
 			const char *cl = closing_quote_after(in, n, i);
 			if (!cl)
-				break;
+				return n;
 			i = (size_t)(cl - in) + 1;
-		} else if (isspace(c) || strchr(",;|&)]}<>`", c)) {
+		} else if (isspace(c) || strchr(";|()[]{}<>`", c) ||
+		           (c == '&' && (!next || isspace(next) || next == '&' ||
+		                         shell_assignment_follows_ampersand(in, n, i))) ||
+		           (c == ',' && (!next || isspace(next)))) {
 			break;
 		} else {
 			i++;
@@ -1751,12 +1873,90 @@ static size_t shell_word_end_after_closing_quote(const char *in, size_t n, size_
 	return i;
 }
 
+static int yaml_mapping_separator(const char *in, size_t n, size_t i) {
+	if (i == n || in[i] != ',')
+		return 0;
+	size_t key_start = i + 1;
+	if (key_start == n)
+		return 1;
+	size_t key_end;
+	if (in[key_start] == '"' || in[key_start] == '\'') {
+		const char *close = closing_quote_after(in, n, key_start);
+		while (close && in[key_start] == '\'' && close + 1 < in + n && close[1] == '\'')
+			close = closing_quote_after(in, n, (size_t)(close + 1 - in));
+		if (!close)
+			return 0;
+		key_end = (size_t)(close - in) + 1;
+	} else {
+		/* Plain keys may hold inner spaces, as in `region name:`. */
+		key_start += lead_ws_n(in + key_start, n - key_start);
+		key_end = key_start;
+		while (key_end < n && in[key_end] != '\n' && !strchr(":,[]{}#", in[key_end]))
+			key_end++;
+		if (key_end == key_start)
+			return 0;
+		/* A plain key's colon is followed by a space or the end of the value. */
+		return key_end < n && in[key_end] == ':' &&
+		       (key_end + 1 == n || isspace((unsigned char)in[key_end + 1]) ||
+		        strchr(",]}", in[key_end + 1]));
+	}
+	key_end += lead_ws_n(in + key_end, n - key_end);
+	return key_end < n && in[key_end] == ':';
+}
+
+/* The end of a YAML plain scalar: inner spaces, `&`, and quotes are part of it. */
+static size_t yaml_word_end(const char *in, size_t n, size_t i) {
+	size_t start = i;
+	while (i < n) {
+		unsigned char c = (unsigned char)in[i];
+		size_t expression = c == '$' ? actions_expression_span(in + i, n - i) : 0;
+		if (expression)
+			i += expression;
+		else if (c == '\\' && i + 1 < n)
+			i += 2;
+		else if (c == '\n' || c == '\r' || c == ']' || c == '}' ||
+		         yaml_mapping_separator(in, n, i) ||
+		         (c == ',' && (i + 1 == n || isspace((unsigned char)in[i + 1]))) ||
+		         (c == '#' && i > start && isspace((unsigned char)in[i - 1])))
+			break;
+		else
+			i++;
+	}
+	while (i > start && isspace((unsigned char)in[i - 1]))
+		i--;
+	return i;
+}
+
+/* Whether the value at i follows `;KEY=` for a connection-string password key. */
+static int connection_string_value_at(const char *in, size_t i) {
+	if (!i || in[i - 1] != '=')
+		return 0;
+	size_t k = i - 1;
+	while (k && is_keychar((unsigned char)in[k - 1]))
+		k--;
+	return connection_string_password_key_length(in + k, i - k) == i - k &&
+	       follows_connection_string_field(in, k);
+}
+
+/* The end of the value that starts at value_start, scanning on from i. */
+static size_t value_word_end(const char *in, size_t n, size_t value_start, size_t i, int yaml) {
+	if (connection_string_value_at(in, value_start))
+		return connection_string_field_end(in, n, i);
+	if (yaml)
+		return yaml_word_end(in, n, i);
+	return shell_word_end(in, n, i, enclosing_quote(in, value_start));
+}
+
 static void mask_tokens(const char *in, size_t inlen, char **out, size_t *outcap, size_t *len,
                         ScanState *st) {
 	size_t p = 0;
 	size_t scheme = 0;
 	char *pend = NULL;
 	int pend_is_yaml_mapping_key = 0;
+	struct quote_scan outer_scan = quote_scan;
+	quote_scan.in = in;
+	quote_scan.pos = quote_scan.next = 0;
+	quote_scan.open = 0;
 
 	while (p < inlen) {
 		if (mask_json_pair(in, inlen, &p, out, outcap, len)) {
@@ -1771,7 +1971,12 @@ static void mask_tokens(const char *in, size_t inlen, char **out, size_t *outcap
 				const char *cl = closing_quote_after(in, inlen, p);
 				if (cl) {
 					size_t is = p + 1, ie = (size_t)(cl - in);
-					size_t we = shell_word_end_after_closing_quote(in, inlen, ie + 1);
+					size_t we = ie + 1;
+					unsigned char next = we < inlen ? (unsigned char)in[we] : 0;
+					int prose_punctuation = next && strchr(".!?", next) &&
+					                        (we + 1 == inlen || isspace((unsigned char)in[we + 1]));
+					if (!prose_punctuation)
+						we = value_word_end(in, inlen, p, we, pend_is_yaml_mapping_key);
 					if (we > ie + 1) {
 						size_t wn = we - p;
 						if (keyed_mask(pend, in + p, wn)) {
@@ -1786,8 +1991,9 @@ static void mask_tokens(const char *in, size_t inlen, char **out, size_t *outcap
 						scheme = 0;
 						continue;
 					}
-					if (ie == is) {
-						buf_put(out, outcap, len, in + p, 2);
+					if (ie == is || whole_actions_expression(in + is, ie - is) ||
+					    is_redaction_marker(in + is, ie - is)) {
+						buf_put(out, outcap, len, in + p, ie + 1 - p);
 						p = ie + 1;
 						free(pend);
 						pend = NULL;
@@ -1831,7 +2037,7 @@ static void mask_tokens(const char *in, size_t inlen, char **out, size_t *outcap
 				while (ae < inlen && in[ae] != '>' && !isspace((unsigned char)in[ae]))
 					ae++;
 				if (ae < inlen && in[ae] == '>' && ae > p + 1) {
-					ae = end_of_text_joined_to_value(in, inlen, ae + 1) - 1;
+					ae = value_word_end(in, inlen, p, ae + 1, pend_is_yaml_mapping_key) - 1;
 					size_t an = ae + 1 - p;
 					if (keyed_mask(pend, in + p, an)) {
 						const char *tok = redact_token_n(in + p, an);
@@ -1851,9 +2057,16 @@ static void mask_tokens(const char *in, size_t inlen, char **out, size_t *outcap
 			continue;
 		}
 
-		size_t xn = in[p] == '$' ? actions_expression(in + p, inlen - p) : 0;
-		if (xn && pend && !actions_expression_filling_whole_value(in + p, inlen - p)) {
-			size_t we = end_of_text_joined_to_value(in, inlen, p + xn);
+		size_t xn = 0;
+		if (in[p] == '$')
+			xn = pend ? actions_expression_span(in + p, inlen - p)
+			          : actions_expression(in + p, inlen - p);
+		int safe_expression = whole_actions_expression(in + p, xn);
+		size_t word_end = p + xn;
+		if (xn && pend)
+			word_end = value_word_end(in, inlen, p, word_end, pend_is_yaml_mapping_key);
+		if (xn && pend && (!safe_expression || word_end > p + xn)) {
+			size_t we = word_end;
 			if (keyed_mask(pend, in + p, we - p)) {
 				const char *tok = redact_token_n(in + p, we - p);
 				buf_put(out, outcap, len, tok, strlen(tok));
@@ -1866,7 +2079,7 @@ static void mask_tokens(const char *in, size_t inlen, char **out, size_t *outcap
 			scheme = 0;
 			continue;
 		}
-		if (xn) {
+		if (safe_expression) {
 			buf_put(out, outcap, len, in + p, xn);
 			p += xn;
 			free(pend);
@@ -1877,9 +2090,15 @@ static void mask_tokens(const char *in, size_t inlen, char **out, size_t *outcap
 
 		size_t s = p, trim_floor = p;
 		while (p < inlen) {
-			size_t inner = in[p] == '$' ? actions_expression(in + p, inlen - p) : 0;
+			size_t inner = in[p] == '$' ? closed_actions_expression_span(in + p, inlen - p) : 0;
+			/* A quoted fragment joined to an expression, unless the quote closes the argument. */
+			size_t joined = !inner && (in[p] == '"' || in[p] == '\'') && p == trim_floor && p > s
+			                    ? shell_word_end(in, inlen, p, enclosing_quote(in, s))
+			                    : p;
 			if (inner)
 				trim_floor = p += inner;
+			else if (joined > p)
+				trim_floor = p = joined;
 			else if (!is_text_delim((unsigned char)in[p]) || escaped_blank_at(in, s, p) ||
 			         query_value_continues_past_comma(in, inlen, s, p))
 				p++;
@@ -1912,10 +2131,12 @@ static void mask_tokens(const char *in, size_t inlen, char **out, size_t *outcap
 		char *key = eq < te ? key_run(in + s, eq - s) : NULL;
 		size_t ms = key ? eq + 1 : s;
 		size_t kx = eq < te && !should_mask_token(in + s, eq - s)
-		                ? actions_expression(in + eq + 1, inlen - eq - 1)
+		                ? actions_expression_span(in + eq + 1, inlen - eq - 1)
 		                : 0;
-		if (kx && !actions_expression_filling_whole_value(in + eq + 1, inlen - eq - 1)) {
-			size_t vs = eq + 1, we = end_of_text_joined_to_value(in, inlen, vs + kx);
+		size_t vs = eq + 1;
+		size_t value_end = kx ? assignment_expression_end(in, inlen, s, vs, vs + kx) : vs;
+		if (kx && !whole_actions_expression(in + vs, value_end - vs)) {
+			size_t we = value_end;
 			char *value_key = key ? key : tail_key_run(in + s, eq - s);
 			size_t hs = value_key ? vs : s;
 			int hit = value_key ? keyed_mask(value_key, in + vs, we - vs)
@@ -1971,11 +2192,18 @@ static void mask_tokens(const char *in, size_t inlen, char **out, size_t *outcap
 		}
 		if (!hit && !key && te > s) {
 			char *tail;
-			size_t vs = assign_split(in + s, te - s, &tail);
+			size_t assignment_end = te;
+			const char *fragment = memchr(in + s, '#', te - s);
+			/* A URL's plain `#anchor` is not part of the last query value. */
+			if (fragment && mem_find(in + s, (size_t)(fragment - (in + s)), "://") &&
+			    !memchr(fragment, '=', (size_t)(in + te - fragment)))
+				assignment_end = (size_t)(fragment - in);
+			size_t tail_value_start = assign_split(in + s, assignment_end - s, &tail);
 			if (tail) {
-				hit = keyed_mask(tail, in + s + vs, te - s - vs);
+				hit = keyed_mask(tail, in + s + tail_value_start,
+				                 assignment_end - s - tail_value_start);
 				if (hit)
-					ms = s + vs;
+					ms = s + tail_value_start;
 				free(tail);
 			}
 		}
@@ -2017,6 +2245,7 @@ static void mask_tokens(const char *in, size_t inlen, char **out, size_t *outcap
 	}
 
 	free(pend);
+	quote_scan = outer_scan;
 }
 
 static int find_private_begin(const char *in, size_t n, char *label, size_t cap, size_t *boff,
