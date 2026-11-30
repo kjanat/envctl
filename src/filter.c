@@ -31,8 +31,6 @@ int act_redact(const char *file, int use_env) {
 	}
 	maskset_build(&M);
 
-	setvbuf(stdout, NULL, _IOLBF, 0);
-
 	while (read_stream_line(stdin, &sl)) {
 		const char *eol = sl.crlf ? "\r\n" : "\n";
 		size_t eollen = sl.eol ? (sl.crlf ? 2u : 1u) : 0;
@@ -40,7 +38,9 @@ int act_redact(const char *file, int use_env) {
 		if (!scan_text_line(sl.buf, sl.len, eol, eollen, &scan, &scan_cap, &n, &sst))
 			continue;
 		size_t k = maskstream_apply(&M, &ms, scan, n, 0, &lit, &lit_cap);
-		if (k && fwrite(lit, 1, k, stdout) != k) {
+		/* Each line is flushed as it goes: Microsoft's C runtime has no line
+		 * buffering, and rejects setvbuf's _IOLBF with size 0 as invalid. */
+		if (k && (fwrite(lit, 1, k, stdout) != k || fflush(stdout) != 0)) {
 			write_failed = 1;
 			break;
 		}
