@@ -684,11 +684,18 @@ static int query_string_shape(const char *b, size_t bn) {
 	return pairs > 0;
 }
 
+/* The length of `${{ ... }}` at in, safe or not; braces inside '...' don't close it. */
 static size_t actions_expression_span(const char *in, size_t n) {
 	if (!mem_prefix(in, n, "${{"))
 		return 0;
-	const char *close = mem_find(in + 3, n - 3, "}}");
-	return close ? (size_t)(close - in) + 2 : n;
+	int quoted = 0;
+	for (size_t i = 3; i < n; i++) {
+		if (in[i] == '\'')
+			quoted = !quoted;
+		else if (!quoted && in[i] == '}' && i + 1 < n && in[i + 1] == '}')
+			return i + 2;
+	}
+	return n;
 }
 
 static size_t url_parameter_end(const char *b, size_t bn, size_t start) {
@@ -1356,10 +1363,18 @@ static int authz_run(const char *s, size_t n, size_t min) {
 	return 1;
 }
 
+static size_t closed_actions_expression_span(const char *in, size_t n);
+
 static int unbalanced_closer(const char *v, size_t n) {
 	long curly = 0, square = 0;
 	int string = 0, escape = 0;
 	for (size_t i = 0; i < n; i++) {
+		size_t expression =
+		    !string && v[i] == '$' ? closed_actions_expression_span(v + i, n - i) : 0;
+		if (expression) {
+			i += expression - 1;
+			continue;
+		}
 		if (string) {
 			if (escape)
 				escape = 0;
@@ -1770,6 +1785,12 @@ static const char *closing_quote_after(const char *in, size_t n, size_t open) {
 	return memchr(in + open + 1, in[open], n - open - 1);
 }
 
+/* Like actions_expression_span, but 0 when the expression never closes. */
+static size_t closed_actions_expression_span(const char *in, size_t n) {
+	size_t span = actions_expression_span(in, n);
+	return span >= 5 && mem_prefix(in + span - 2, 2, "}}") ? span : 0;
+}
+
 static int shell_assignment_follows_ampersand(const char *in, size_t n, size_t ampersand) {
 	size_t start = ampersand + 1;
 	if (start == n || !(isalpha((unsigned char)in[start]) || in[start] == '_'))
@@ -1795,6 +1816,13 @@ static char enclosing_quote(const char *in, size_t i) {
 }
 
 static size_t shell_word_end(const char *in, size_t n, size_t i, char enclosing) {
+	/* Inside a quoted argument, everything up to its closing quote is the value. */
+	while (enclosing && i < n && in[i] != enclosing) {
+		size_t expression = in[i] == '$' ? actions_expression_span(in + i, n - i) : 0;
+		i += expression ? expression : in[i] == '\\' && enclosing == '"' && i + 1 < n ? 2 : 1;
+	}
+	if (enclosing)
+		return i;
 	while (i < n) {
 		unsigned char c = (unsigned char)in[i];
 		unsigned char next = i + 1 < n ? (unsigned char)in[i + 1] : 0;
@@ -1803,8 +1831,6 @@ static size_t shell_word_end(const char *in, size_t n, size_t i, char enclosing)
 			i += expression;
 		} else if (c == '\\' && next) {
 			i += 2;
-		} else if (enclosing && c == (unsigned char)enclosing) {
-			break;
 		} else if (c == '"' || c == '\'') {
 			const char *cl = closing_quote_after(in, n, i);
 			if (!cl)
@@ -2028,7 +2054,7 @@ static void mask_tokens(const char *in, size_t inlen, char **out, size_t *outcap
 
 		size_t s = p, trim_floor = p;
 		while (p < inlen) {
-			size_t inner = in[p] == '$' ? actions_expression(in + p, inlen - p) : 0;
+			size_t inner = in[p] == '$' ? closed_actions_expression_span(in + p, inlen - p) : 0;
 			/* A quoted fragment joined to an expression, unless the quote closes the argument. */
 			size_t joined = !inner && (in[p] == '"' || in[p] == '\'') && p == trim_floor && p > s
 			                    ? shell_word_end(in, inlen, p, enclosing_quote(in, s))
