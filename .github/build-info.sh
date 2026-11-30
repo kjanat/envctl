@@ -32,7 +32,8 @@ os_release() {
 	printf '%s' "${value%\"}"
 }
 
-banner="$(first "${cc[@]}" --version)"
+# cl reads extra options from CL and _CL_, and /nologo there would hide its banner.
+banner="$(CL='' _CL_='' first "${cc[@]}" --version)"
 # gcc's -dumpversion can be only the major version
 case "${banner}" in
 	Microsoft*) compiler=MSVC dump= ;;
