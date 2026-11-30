@@ -161,7 +161,27 @@ compare() {
 	diff "${diff_opts[@]}" "${want}" "${got}" >"${got}.diff" 2>&1 || true
 	total=$(wc -l <"${got}.diff")
 	head -n 14 "${got}.diff" >"${got}.head" || true
-	sed 's/^/        /' "${got}.head"
+	# Fixtures can hold megabyte lines, which CI logs choke on: a line over 200
+	# characters shows the 200 around the first difference, with … where cut.
+	LC_ALL=C awk -v cmp="${got}.cmp" -v want="${want}" '
+		BEGIN {
+			# cmp reports the byte and line of the first difference.
+			column = 1
+			while ((getline l < cmp) > 0)
+				if (l ~ /differ:/) { gsub(/,/, "", l); n = split(l, f, " "); byte = f[n - 2]; line = f[n] }
+			if (line) {
+				for (i = 1; i < line && (getline w < want) > 0; i++) byte -= length(w) + 1
+				column = byte
+			}
+		}
+		# Each diff line starts with its marker and a tab (diff -T).
+		length($0) <= 202 { print "        " $0; next }
+		{
+			text = substr($0, 3)
+			from = column > 100 ? column - 100 : 1
+			printf "        %s%s%s%s\n", substr($0, 1, 2), (from > 1 ? "…" : ""),
+				substr(text, from, 200), (from + 199 < length(text) ? "…" : "")
+		}' "${got}.head"
 	shown=$(wc -l <"${got}.head")
 	if ((total > shown)); then
 		printf '        ... %d more diff lines\n' "$((total - shown))"
