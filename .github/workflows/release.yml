@@ -21,7 +21,6 @@ on:
       - .github/*.sh
       - .github/workflows/release.yml
       - .github/workflows/docker.yml
-      - .github/workflows/freebsd.yml
 permissions: { contents: read }
 # A new push to a pull request replaces its running dry run; releases never wait on each other.
 concurrency:
@@ -44,6 +43,8 @@ jobs:
           - { target: linux-arm64,   runner: ubuntu-26.04-arm, apt: musl-tools }
           - { target: windows-amd64, runner: windows-latest                    }
           - { target: windows-arm64, runner: windows-11-arm                    }
+          # FreeBSD runs in a VM on Linux, with what pkg installs.
+          - { target: freebsd-amd64, runner: ubuntu-26.04, freebsd: "13.5", pkg: gmake bash node24 }
     # Every matrix key becomes an environment variable. Windows ignores case in their names,
     # so a key named os or shell would replace OS or SHELL.
     env:
@@ -72,8 +73,20 @@ jobs:
         # Builds dist/envctl-<target>, checks its architecture and version, records
         # its toolchain, and runs the suite on the file the upload below ships.
       - name: Build and test envctl-${{ matrix.target }}
+        if: matrix.freebsd == ''
         timeout-minutes: 10
         run: make check-dist-${{ matrix.target }}
+      - name: Build and test envctl-${{ matrix.target }} on FreeBSD ${{ matrix.freebsd }}
+        if: matrix.freebsd != ''
+        timeout-minutes: 10
+        uses: vmactions/freebsd-vm@811efaaac0668df8bfb8308c3ec997b5ab50037b # v1.6.0
+        with:
+          release: ${{ matrix.freebsd }}
+          envs: VERSION COMPLETIONS_SHELLS
+          prepare: pkg install -y ${{ matrix.pkg }}
+          cache-after-prepare: true # Lets later runs skip the package downloads.
+          debug-on-error: ${{ vars.DEBUG_ON_ERROR }} # Get a VNC link into a failed VM.
+          run: gmake check-dist-${{ matrix.target }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           if-no-files-found: error
@@ -82,13 +95,9 @@ jobs:
             dist/envctl-${{ matrix.target }}*
             dist/build-info-*.txt
 
-  build-freebsd:
-    uses: $/.github/workflows/freebsd.yml
-    with: { version: *version }
-
   publish:
     name: publish
-    needs: [build, build-freebsd]
+    needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 10
     cancel-timeout-minutes: 1
