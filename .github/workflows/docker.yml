@@ -5,12 +5,23 @@ on:
       release_tag:
         type: string
         required: true
+      artifact:
+        description: Artifact with the binaries and SHA256SUMS
+        type: string
+        required: true
+      publish:
+        type: boolean
+        required: true
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Published release to build the image from, such as v0.8.1."
+        description: Release, e.g. v0.8.1
         type: string
         required: true
+      publish:
+        description: Publish to GHCR and Docker Hub
+        type: boolean
+        default: false
 permissions: { contents: read }
 defaults: { run: { shell: bash } }
 jobs:
@@ -20,16 +31,26 @@ jobs:
     timeout-minutes: 15
     permissions: { contents: read, packages: write, id-token: write, attestations: write }
     # One publication at a time, so an older release cannot move `latest` back
-    # after a newer one; a run waits for the one before it.
-    concurrency: { group: docker-publish, cancel-in-progress: false }
+    # after a newer one; a run waits for the one before it. Dry runs don't wait.
+    concurrency: { group: "docker-${{ case(inputs.publish, 'publish', github.run_id) }}", cancel-in-progress: false }
+    # A dry run pushes here instead of to GHCR and Docker Hub.
+    services:
+      registry:
+        image: ${{ case(inputs.publish, '', 'docker.io/library/registry:3@sha256:82f6ff4a7f982960c8aa51617fea3aabc485df6e55cce80d22deb1de36f1bc3c') }}
+        ports: ["5000:5000"]
     env:
       RELEASE_TAG: ${{ inputs.release_tag }}
-      IMAGE: &image ghcr.io/${{ github.repository }}
-      HUB: docker.io/${{ vars.DOCKERHUB_USERNAME }}/envctl
+      PUBLISH: ${{ inputs.publish }}
+      IMAGE: &image ${{ case(inputs.publish, 'ghcr.io', 'localhost:5000') }}/${{ github.repository }}
+      HUB: ${{ case(inputs.publish, 'docker.io', 'localhost:5000') }}/${{ vars.DOCKERHUB_USERNAME }}/envctl
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with: { sparse-checkout: .github, persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: inputs.artifact != ''
+        with: { name: "${{ inputs.artifact }}", path: dist }
       - name: Download the release
+        if: inputs.artifact == ''
         env: { GH_TOKEN: &t "${{ github.token }}", R: &repo "${{ github.repository }}" }
         run: gh release download "${RELEASE_TAG}" -R "${R}" --dir dist
           --pattern 'envctl-*' --pattern SHA256SUMS
@@ -40,23 +61,33 @@ jobs:
         with: { version: 1.4.0, token: "${{ github.token }}" }
       # oras and gh read the credentials docker stores.
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        if: inputs.publish
         with: { registry: ghcr.io, username: "${{ github.actor }}", password: "${{ github.token }}" }
       - name: Push the index
         id: push
         shell: bash -euo pipefail {0}
-        env: { GH_TOKEN: *t, I: *image, R: *repo, IMAGE_INFO: &info "${{ runner.temp }}/image-info.json" }
+        env:
+          GH_TOKEN: *t
+          I: *image
+          R: *repo
+          IMAGE_INFO: &info "${{ runner.temp }}/image-info.json"
+          # The commit this run built from, or the published release's.
+          REV: ${{ inputs.artifact && github.sha || inputs.release_tag }}
         run: |
           version="${RELEASE_TAG#v}"
           # OCI tags allow no `+`, which semver build metadata uses.
           tags=("${version//+/_}")
-          # Only the latest stable release moves the shorter tags.
-          latest="$(gh release view -R "${R}" --json tagName --jq .tagName)"
-          if [[ "${latest}" == "${RELEASE_TAG}" ]]; then
+          # Only the latest stable release moves the shorter tags. A dry run's
+          # release doesn't exist yet, so this asks whether it sorts last.
+          latest="$(gh api graphql --jq '.data.repository.latestRelease.tagName // ""' \
+            -f query="{ repository(owner: \"${R%/*}\", name: \"${R#*/}\") { latestRelease { tagName } } }")"
+          newest="$(printf '%s\n' "${latest}" "${RELEASE_TAG}" | sort -V | tail -n1)"
+          if [[ "${RELEASE_TAG}" != *-* && "${newest}" == "${RELEASE_TAG}" ]]; then
             IFS=. read -r major minor _ <<< "${version}"
             tags+=("${major}.${minor}" "${major}" latest)
           fi
           # The release's commit and its time label the image, so a rerun keeps its digest.
-          commit="$(gh api "repos/${R}/commits/${RELEASE_TAG}")"
+          commit="$(gh api "repos/${R}/commits/${REV}")"
           OCI_REVISION="$(jq -r .sha <<< "${commit}")"
           OCI_CREATED="$(jq -r .commit.committer.date <<< "${commit}")"
           export OCI_VERSION="${version}" OCI_REVISION OCI_CREATED
@@ -64,13 +95,14 @@ jobs:
           echo "digest=${digest}"   | tee -a "${GITHUB_OUTPUT}" | tee -a "${GITHUB_ENV}";
           echo "ref=${I}@${digest}" | tee -a "${GITHUB_OUTPUT}" | tee -a "${GITHUB_ENV}";
           echo "tags=${tags[*]}" >> "${GITHUB_ENV}"
+          echo "revision=${OCI_REVISION}" >> "${GITHUB_ENV}"
           echo "Pushed ${I}@${digest} as ${tags[*]}"
       # The same index, by the same digest, so the attestations below cover it.
-      - if: &hub vars.DOCKERHUB_USERNAME != ''
+      - if: vars.DOCKERHUB_USERNAME != '' && inputs.publish
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with: { username: "${{ vars.DOCKERHUB_USERNAME }}", password: "${{ secrets.DOCKERHUB_TOKEN }}" }
       - name: Copy the index to Docker Hub
-        if: *hub
+        if: &hub vars.DOCKERHUB_USERNAME != ''
         shell: bash -euo pipefail {0}
         run: |
           read -ra names <<< "${tags}"
@@ -90,9 +122,11 @@ jobs:
         run: node .github/image-sbom.mjs "${I}" "${digest}" "${RELEASE_TAG}" dist "${INFO}" "${SBP}"
           && pyspdxtools -i "${SBP}"
       - name: Attest build provenance
+        if: inputs.publish
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         with: { subject-name: *image, subject-digest: &digest "${{ steps.push.outputs.digest }}", push-to-registry: false }
       - name: Attest SBOM
+        if: inputs.publish
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         with: { subject-name: *image, subject-digest: *digest, sbom-path: *sbp, push-to-registry: false }
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
@@ -124,6 +158,7 @@ jobs:
             echo "${platform}: oras pull matches SHA256SUMS (${file#"${dir}/"})"
           done
       - name: Verify the attestations
+        if: inputs.publish
         env:
           GH_TOKEN: *t
           OCI: "oci://${{ steps.push.outputs.ref }}"
@@ -151,7 +186,7 @@ jobs:
         run: |
           import { env, exit } from "node:process"
 
-          const { HUB, R, RELEASE_TAG, SUMMARY, TOKEN, USERNAME, tags } = env;
+          const { HUB, PUBLISH, R, RELEASE_TAG, SUMMARY, TOKEN, USERNAME, revision, tags } = env;
           const api = "https://hub.docker.com/v2";
 
           /** Sends JSON and returns the parsed reply, failing on any non-2xx status. */
@@ -172,14 +207,18 @@ jobs:
           }
           // The release's own README, not the workflow's checkout, with relative
           // links pointing into the repository at the release's tag.
-          const source = await fetch(`https://raw.githubusercontent.com/${R}/${RELEASE_TAG}/README.md`, {
+          const source = await fetch(`https://raw.githubusercontent.com/${R}/${revision}/README.md`, {
             signal: AbortSignal.timeout(30_000),
           });
-          if (!source.ok) throw new Error(`README.md at ${RELEASE_TAG}: ${source.status}`);
+          if (!source.ok) throw new Error(`README.md at ${revision}: ${source.status}`);
           const readme = (await source.text()).replace(
             /^(\[[^\]]*\]: )(?!https?:|#|mailto:)(\S+)/gm,
             `$1https://github.com/${R}/blob/${RELEASE_TAG}/$2`,
           );
+          if (PUBLISH !== "true") {
+            console.log(`Would update the description of ${HUB} from ${RELEASE_TAG}'s README (${readme.length} characters)`);
+            exit(0);
+          }
           try {
             const { token } = await send("POST", `${api}/users/login`, { username: USERNAME, password: TOKEN });
             console.log(`::add-mask::${token}`);
