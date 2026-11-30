@@ -1,7 +1,9 @@
 name: release
 on:
   push: { tags: ["v*.*.*"] }
-  # A dry run: builds and checks every binary from the chosen ref, publishes nothing.
+  # A dry run of the whole release from the chosen ref: it builds, checks, and
+  # packages everything, pushes the image to a registry inside the job, and
+  # publishes, signs, and attests nothing.
   workflow_dispatch:
     inputs:
       version:
@@ -77,13 +79,14 @@ jobs:
   publish:
     name: publish
     needs: [build, build-freebsd]
-    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions: { contents: write, id-token: write, attestations: write }
+    env: { VERSION: *version }
     steps:
       - *CO
       - name: Release notes from the tag message
+        if: &release github.event_name == 'push'
         run: |
           git fetch --force origin "refs/tags/${GITHUB_REF_NAME}:refs/tags/${GITHUB_REF_NAME}"
           git tag -l --format='%(contents:body)' "${GITHUB_REF_NAME}" >"${RUNNER_TEMP}/notes.md"
@@ -99,14 +102,19 @@ jobs:
         with: { install_args: "pypi:spdx-tools github:kjanat/runner" }
       - name: Checksums and SBOM
         run: run -s checksums sbom
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with: { if-no-files-found: error, name: release, path: dist/ }
       - name: Attest build provenance
+        if: *release
         id: attest
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         with: { subject-path: dist/envctl-* }
       - name: Attest SBOM
+        if: *release
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         with: { subject-path: dist/envctl-*, sbom-path: dist/envctl.spdx.json }
       - name: Add provenance verification to release notes
+        if: *release
         env: { ATTESTATION_URL: "${{ steps.attest.outputs.attestation-url }}" }
         run: |
           test -n "${ATTESTATION_URL}"
@@ -118,6 +126,7 @@ jobs:
             printf '%s\n' '```sh' 'gh attestation verify ./envctl-linux-amd64 --owner kjanat --predicate-type https://spdx.dev/Document/v2.3' '```'
           } >> "${RUNNER_TEMP}/notes.md"
       - name: Publish GitHub Release
+        if: *release
         uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3
         with:
           working_directory: dist
@@ -137,5 +146,5 @@ jobs:
       packages: write
       id-token: write
       attestations: write
-    with: { release_tag: "${{ github.ref_name }}" }
+    with: { release_tag: *version, artifact: release, publish: "${{ github.event_name == 'push' }}" }
     secrets: inherit

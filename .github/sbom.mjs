@@ -514,7 +514,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
 		}
 	});
 	const document = spdxDocument({
-		version: process.env.GITHUB_REF_NAME || git("describe", "--tags", "--exact-match"),
+		version: process.env.VERSION || git("describe", "--tags", "--exact-match"),
 		commit: git("rev-parse", "HEAD"),
 		created: new Date(git("log", "-1", "--format=%cI", "HEAD")).toISOString().replace(/\.\d{3}Z$/, "Z"),
 		copyright: licenseCopyright(),
