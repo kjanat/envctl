@@ -1886,6 +1886,8 @@ static size_t yaml_word_end(const char *in, size_t n, size_t i) {
 		size_t expression = c == '$' ? actions_expression_span(in + i, n - i) : 0;
 		if (expression)
 			i += expression;
+		else if (c == '\\' && i + 1 < n)
+			i += 2;
 		else if (isspace(c) || c == ']' || c == '}' || yaml_mapping_separator(in, n, i) ||
 		         (c == ',' && (i + 1 == n || isspace((unsigned char)in[i + 1]))))
 			break;
