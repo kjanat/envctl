@@ -30,21 +30,33 @@ DARWIN_ARM64_CC  ?= $(DARWIN_CC)
 FREEBSD_AMD64_CC ?= $(CC)
 FREEBSD_ARM64_CC ?= $(CC)
 
-# Windows builds use Microsoft's toolchain when the clang on PATH targets it:
-# clang with Visual Studio's headers, libraries, and linker, and the static C
-# runtime. Otherwise they use MinGW-w64. WINDOWS_TOOLCHAIN=msvc|mingw picks one.
+# Windows builds use Microsoft's toolchain when a clang that targets it is
+# installed: clang with the latest Visual Studio's headers, libraries, and
+# linker, which clang finds itself, and the static C runtime. Otherwise they use
+# MinGW-w64. MSVC_CLANG names the clang; WINDOWS_TOOLCHAIN=msvc|mingw picks one.
 ifeq ($(OS),Windows_NT)
-WINDOWS_TOOLCHAIN ?= $(if $(findstring -windows-msvc,$(shell clang -dumpmachine 2>/dev/null)),msvc,mingw)
+msvc_clang = $(if $(findstring -windows-msvc,$(shell $1 -dumpmachine 2>/dev/null)),$1)
+ifeq ($(origin MSVC_CLANG),undefined)
+# The clang on PATH, else the latest Visual Studio's own, else LLVM's installer's.
+VS_PATH    := $(subst \,/,$(shell "C:/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe" \
+                -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Llvm.Clang \
+                -property installationPath 2>/dev/null))
+VS_HOST    := $(if $(filter ARM64,$(PROCESSOR_ARCHITECTURE) $(PROCESSOR_ARCHITEW6432)),ARM64,x64)
+MSVC_CLANG := $(or $(call msvc_clang,clang), \
+                $(if $(VS_PATH),$(call msvc_clang,"$(VS_PATH)/VC/Tools/Llvm/$(VS_HOST)/bin/clang.exe")), \
+                $(call msvc_clang,"C:/Program Files/LLVM/bin/clang.exe"))
+endif
+WINDOWS_TOOLCHAIN ?= $(if $(MSVC_CLANG),msvc,mingw)
 endif
 ifeq ($(WINDOWS_TOOLCHAIN),msvc)
-WINDOWS_AMD64_CC ?= clang --target=x86_64-pc-windows-msvc
-WINDOWS_ARM64_CC ?= clang --target=aarch64-pc-windows-msvc
+WINDOWS_AMD64_CC ?= $(MSVC_CLANG) --target=x86_64-pc-windows-msvc
+WINDOWS_ARM64_CC ?= $(MSVC_CLANG) --target=aarch64-pc-windows-msvc
 WINDOWS_CFLAGS   := -fms-runtime-lib=static
 WINDOWS_LDFLAGS  :=
 # The CRT marks standard and POSIX names deprecated in favour of its own.
 override CFLAGS  += -D_CRT_SECURE_NO_WARNINGS -D_CRT_NONSTDC_NO_DEPRECATE
 ifeq ($(origin CC),default)
-CC := clang
+CC := $(MSVC_CLANG)
 endif
 else
 WINDOWS_AMD64_CC ?= gcc
