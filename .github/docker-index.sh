@@ -26,6 +26,8 @@ image="$1"
 dist="$2"
 shift 2
 base=gcr.io/distroless/static-debian13:nonroot
+# Resolved once, so both images and IMAGE_INFO name the same base even if the tag moves.
+base_digest="$(oras resolve "${base}")"
 source_url="${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-kjanat/envctl}"
 # OCI annotations on the index and every manifest, and labels in the images'
 # configs. OCI_VERSION, OCI_REVISION, and OCI_CREATED add the release's, when set.
@@ -103,7 +105,7 @@ image_manifest() {
 	mkdir -p "${dir}"
 
 	# the base's config and layers, as OCI
-	oras manifest fetch --platform "linux/${arch}" "${base}" >"${dir}/base.json"
+	oras manifest fetch --platform "linux/${arch}" "${base%:*}@${base_digest}" >"${dir}/base.json"
 	local config_digest
 	config_digest="$(jq -r .config.digest "${dir}/base.json")"
 	oras blob fetch --output "${dir}/base-config.json" "${base%:*}@${config_digest}"
@@ -220,7 +222,6 @@ for tag in "${@:2}"; do
 done
 
 if [[ -n "${IMAGE_INFO:-}" ]]; then
-	base_digest="$(oras resolve "${base}")"
 	[[ "${base}" =~ -(debian)([0-9]+): ]]
 	jq -n --arg name "${base%:*}" --arg tag "${base##*:}" --arg digest "${base_digest}" \
 		--arg distro "${BASH_REMATCH[1]}-${BASH_REMATCH[2]}" --rawfile tsv "${work}/packages.tsv" '{

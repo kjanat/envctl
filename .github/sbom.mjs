@@ -190,7 +190,8 @@ function envctlPackage({ version, ref, created, copyright }) {
 		builtDate: created,
 		externalRefs: [
 			externalRef("purl", `pkg:github/${repository}@${encodeURIComponent(version)}`),
-			externalRef("cpe23Type", `cpe:2.3:a:kjanat:envctl:${plain}:*:*:*:*:*:*:*`),
+			// CPE 2.3 escapes every character but letters, digits, `.`, `-` and `_`.
+			externalRef("cpe23Type", `cpe:2.3:a:kjanat:envctl:${plain.replace(/[^\w.-]/g, "\\$&")}:*:*:*:*:*:*:*`),
 		],
 	};
 }

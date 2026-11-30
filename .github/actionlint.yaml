@@ -15,8 +15,3 @@ paths:
     ignore:
       - 'undefined variable "insert"'
       - 'object, array, and null values should not be evaluated in template with \$\{\{ \}\} but evaluating the value of type \{apt: string;'
-  # `uses: $/` is this repository's root action at the running commit; GitHub
-  # runs it (the install job proves it), but actionlint wants a path after `$/`.
-  .github/workflows/ci.yml:
-    ignore:
-      - 'specifying action "\$/" in invalid format because path is missing'

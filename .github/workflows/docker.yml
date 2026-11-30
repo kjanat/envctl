@@ -19,6 +19,9 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions: { contents: read, packages: write, id-token: write, attestations: write }
+    # One publication at a time, so an older release cannot move `latest` back
+    # after a newer one; a run waits for the one before it.
+    concurrency: { group: docker-publish, cancel-in-progress: false }
     env:
       RELEASE_TAG: ${{ inputs.release_tag }}
       IMAGE: &image ghcr.io/${{ github.repository }}
@@ -44,7 +47,8 @@ jobs:
         env: { GH_TOKEN: *t, I: *image, R: *repo, IMAGE_INFO: &info "${{ runner.temp }}/image-info.json" }
         run: |
           version="${RELEASE_TAG#v}"
-          tags=("${version}")
+          # OCI tags allow no `+`, which semver build metadata uses.
+          tags=("${version//+/_}")
           # Only the latest stable release moves the shorter tags.
           latest="$(gh release view -R "${R}" --json tagName --jq .tagName)"
           if [[ "${latest}" == "${RELEASE_TAG}" ]]; then
@@ -139,7 +143,6 @@ jobs:
           TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
           SUMMARY: Edit one key in an env file without disturbing the rest, and keep secrets out of your terminal.
         run: |
-          import { readFileSync } from "node:fs";
           import { env, exit } from "node:process"
 
           const { HUB, R, RELEASE_TAG, SUMMARY, TOKEN, USERNAME, tags } = env;
@@ -161,8 +164,13 @@ jobs:
             console.log(`Kept the description: ${RELEASE_TAG} is not the latest release`);
             exit(0);
           }
-          // Relative links point into the repository at the release's tag.
-          const readme = readFileSync("README.md", "utf8").replace(
+          // The release's own README, not the workflow's checkout, with relative
+          // links pointing into the repository at the release's tag.
+          const source = await fetch(`https://raw.githubusercontent.com/${R}/${RELEASE_TAG}/README.md`, {
+            signal: AbortSignal.timeout(30_000),
+          });
+          if (!source.ok) throw new Error(`README.md at ${RELEASE_TAG}: ${source.status}`);
+          const readme = (await source.text()).replace(
             /^(\[[^\]]*\]: )(?!https?:|#|mailto:)(\S+)/gm,
             `$1https://github.com/${R}/blob/${RELEASE_TAG}/$2`,
           );

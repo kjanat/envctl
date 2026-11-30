@@ -254,3 +254,11 @@ test("malformed image inputs are rejected", () => {
 	assert.throws(() => imageSpdxDocument({ ...imageSource, distro: "trixie" }), /debian-13/);
 	assert.throws(() => imageSpdxDocument({ ...imageSource, files: [] }), /at least one binary/);
 });
+
+test("the CPE escapes build metadata while the purl percent-encodes it", () => {
+	const refs = spdxDocument({ ...source, version: "v1.0.0+build.5" }).packages[0].externalRefs;
+	assert.deepEqual(refs?.map(r => r.referenceLocator), [
+		"pkg:github/kjanat/envctl@v1.0.0%2Bbuild.5",
+		"cpe:2.3:a:kjanat:envctl:1.0.0\\+build.5:*:*:*:*:*:*:*",
+	]);
+});

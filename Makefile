@@ -22,8 +22,9 @@ LINUX_AMD64_CC   ?= musl-gcc
 LINUX_ARM64_CC   ?= musl-gcc
 WINDOWS_AMD64_CC ?= gcc
 WINDOWS_ARM64_CC ?= clang --target=aarch64-w64-windows-gnu
-DARWIN_AMD64_CC  ?= $(CC)
-DARWIN_ARM64_CC  ?= $(CC)
+DARWIN_CC        ?= $(CC)
+DARWIN_AMD64_CC  ?= $(DARWIN_CC)
+DARWIN_ARM64_CC  ?= $(DARWIN_CC)
 FREEBSD_AMD64_CC ?= $(CC)
 FREEBSD_ARM64_CC ?= $(CC)
 
