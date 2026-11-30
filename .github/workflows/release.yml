@@ -156,17 +156,25 @@ jobs:
             printf '\nThe SPDX SBOM, envctl.spdx.json, is attested for the same binaries:\n\n'
             printf '%s\n' '```sh' 'gh attestation verify ./envctl-linux-amd64 --owner kjanat --predicate-type https://spdx.dev/Document/v2.3' '```'
           } >> "${RUNNER_TEMP}/notes.md"
+      # A dry run lists the files it would release.
       - name: Publish GitHub Release
-        if: *release
-        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3
-        with:
-          body_path: ${{ runner.temp }}/notes.md
-          generate_release_notes: true
-          fail_on_unmatched_files: true
-          files: |
-            ${{ steps.release-files.outputs.binaries }}
-            dist/SHA256SUMS
-            dist/envctl.spdx.json
+        env: { GH_TOKEN: "${{ github.token }}", BINARIES: "${{ steps.release-files.outputs.binaries }}" }
+        run: |
+          mapfile -t files <<< "${BINARIES}"
+          files+=(dist/SHA256SUMS dist/envctl.spdx.json)
+          ls -l "${files[@]}"
+          [[ "${GITHUB_EVENT_NAME}" == push ]] || exit 0
+          # gh creates a draft, uploads, then publishes. A rerun finishes a draft that
+          # an upload failure left; a published release is immutable and stays as it is.
+          case "$(gh release view "${GITHUB_REF_NAME}" --json isDraft -q .isDraft 2>/dev/null)" in
+            true)
+              gh release upload "${GITHUB_REF_NAME}" --clobber "${files[@]}"
+              gh release edit "${GITHUB_REF_NAME}" --draft=false ;;
+            false) echo "${GITHUB_REF_NAME} is already released" ;;
+            *)
+              gh release create "${GITHUB_REF_NAME}" --verify-tag --title "${GITHUB_REF_NAME}" \
+                --notes-file "${RUNNER_TEMP}/notes.md" --generate-notes "${files[@]}" ;;
+          esac
 
   docker:
     needs: publish
