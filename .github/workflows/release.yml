@@ -118,7 +118,7 @@ jobs:
             printf '%s\n' '```sh' 'gh attestation verify ./envctl-linux-amd64 --owner kjanat --predicate-type https://spdx.dev/Document/v2.3' '```'
           } >> "${RUNNER_TEMP}/notes.md"
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3
         with:
           working_directory: dist
           body_path: ${{ runner.temp }}/notes.md
