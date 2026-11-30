@@ -2,4 +2,4 @@
 -v
 
 %% stdout-cmd
-git describe --tags --abbrev --dirty 2>/dev/null || echo unknown
+printf '%s\n' "${VERSION:-$(git describe --tags --abbrev --dirty 2>/dev/null || echo unknown)}"

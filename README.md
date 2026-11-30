@@ -27,8 +27,11 @@ curl -fsSL https://raw.githubusercontent.com/kjanat/envctl/master/install.sh | s
 ```
 
 [`install.sh`] picks the release asset for your OS and architecture, checks it
-against `SHA256SUMS`, and installs to `~/.local/bin`. Override with
-`ENVCTL_INSTALL_DIR` and `ENVCTL_VERSION`.
+against `SHA256SUMS`, and installs to `~/.local/bin`. Where no release binary
+exists, it builds that release from source with GNU make and a C11 compiler.
+Override with `ENVCTL_INSTALL_DIR` and `ENVCTL_VERSION`, set
+`ENVCTL_FROM_SOURCE=1` to always build, or `ENVCTL_ATTEST=1` to also verify the
+binary's build provenance with `gh`.
 
 ### Release binaries
 
@@ -115,8 +118,8 @@ suite.
 
 ### GitHub Actions
 
-The root setup action installs the latest stable release and puts `envctl` on
-`GITHUB_PATH` for later steps:
+The root setup action builds `envctl` from the source its `uses:` ref points to
+and puts it on `GITHUB_PATH` for later steps:
 
 ```yaml
 - uses: kjanat/envctl@<SHA>
@@ -124,14 +127,23 @@ The root setup action installs the latest stable release and puts `envctl` on
 ```
 
 <details>
-<summary>What the action checks, inputs, and outputs</summary>
+<summary>Building, downloading, inputs, and outputs</summary>
 
-The action downloads the binary and the release's `SHA256SUMS` from the public
-release URLs and checks the binary against it before running it or changing
-`GITHUB_PATH`. It makes no GitHub API requests and needs neither a token nor the
-GitHub CLI. Set `with: { version: v0.7.0 }` to select an exact release. The
-`version` and `path` outputs identify the installed release and executable. To
-also check build provenance, run `gh attestation verify` on the `path` output.
+The runner already fetched the source to run the action, so building it needs
+only `make` and a C compiler, which GitHub's Linux, macOS, and Windows x64
+runners have, and no network. Where the build fails, the action downloads the
+release that ref is tagged as instead, or the latest release.
+
+Set `with: { version: latest }` or `with: { version: v0.7.0 }` to download a
+release instead of building. The action fetches the binary and the release's
+`SHA256SUMS` from the public release URLs and checks the binary against it
+before running it or changing `GITHUB_PATH`. It makes no GitHub API requests and
+needs neither a token nor the GitHub CLI.
+
+The `version`, `path`, and `sha256` outputs identify the installed executable,
+and `source` says whether it was `built` or `downloaded`. To also check the
+build
+provenance of a download, run `gh attestation verify` on the `path` output.
 
 </details>
 

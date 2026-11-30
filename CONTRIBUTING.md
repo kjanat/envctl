@@ -36,10 +36,12 @@ make test
 [`tests/run.sh`] is a harness and holds no test data. Every case is a file in
 [`tests/cases/`], and every input and expectation is a file under
 [`tests/fixtures/`]. A failure prints the case name and a diff. `V=1 make test`
-also prints passing cases. To run against a specific binary:
+also prints passing cases. Each script takes the binary to test as its argument
+or as `ENVCTL`:
 
 ```sh
 bash tests/run.sh ./envctl
+ENVCTL=dist/envctl-linux-amd64 bash tests/completions.sh
 ```
 
 A case is a set of `%% <name>` sections. `args` holds one argv element per line,
@@ -134,9 +136,19 @@ rshellcheck tests/*.sh install.sh # https://github.com/kjanat/shellcheck-rs
   Format using `kprint fmt [files...]`, or `make fmt`.
 - rshellcheck: https://github.com/kjanat/shellcheck-rs
 
-CI runs `make test` on Linux, macOS, and Windows. On Linux it runs the suite
-again against the musl build the release ships (`make dist-linux-amd64`, which
-needs `musl-gcc`; `musl-tools` on Debian and Ubuntu).
+Every build goes through one Makefile recipe that compiles into `obj/<name>/`.
+The release targets add their own compiler and flags: musl on Linux (`musl-gcc`,
+from `musl-tools` on Debian and Ubuntu), static linking on Windows and FreeBSD,
+and macOS 11 as the minimum. `make check-dist-<target>` builds
+`dist/envctl-<target>`, checks its architecture and version, records its
+toolchain for the SBOM, and runs the suite on that file:
+
+```sh
+make check-dist-linux-amd64
+```
+
+CI runs `make test` and `check-dist-<target>` on Linux, macOS, and Windows, and
+each release job runs `check-dist-<target>` on the file it uploads.
 
 The setup action has separate tests: `node --test tests/*.test.mjs`. CI also
 installs a published release through the action and checks that later steps can

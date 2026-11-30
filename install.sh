@@ -54,6 +54,39 @@ download() {
 	fi
 }
 
+# Where a URL redirects to, without following it; empty when that is unknown.
+redirect_target() {
+	if command -v curl >/dev/null; then
+		curl -sS -o /dev/null -w '%{redirect_url}' "$1" || true
+	elif command -v wget >/dev/null; then
+		headers=$(wget -q -S --max-redirect=0 -O /dev/null "$1" 2>&1 || true)
+		sed -n 's/^ *[Ll]ocation: *\([^[:space:]]*\).*/\1/p' <<EOF
+${headers}
+EOF
+	fi
+}
+
+# The latest release's tag. github.com/<repo>/releases/latest redirects to
+# releases/tag/<tag> without the API's rate limit, but sometimes fails, so it
+# gets three tries before the API answers instead.
+latest_tag() {
+	if command -v curl >/dev/null || command -v wget >/dev/null; then
+		for attempt in 1 2 3; do
+			target=$(redirect_target "https://github.com/${repo}/releases/latest")
+			case ${target} in
+				*/releases/tag/?*)
+					echo "${target##*/releases/tag/}"
+					return
+					;;
+				*) [ "${attempt}" = 3 ] || sleep "${attempt}" ;;
+			esac
+		done
+	fi
+	echo "the releases/latest redirect failed; asking the GitHub API" >&2
+	download "https://api.github.com/repos/${repo}/releases/latest" "${tmp}/release.json"
+	sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "${tmp}/release.json"
+}
+
 build_from_source() {
 	if [ -n "${ENVCTL_ATTEST:-}" ]; then
 		echo "binary unavailable; ENVCTL_ATTEST requires an attested release binary" >&2
@@ -114,8 +147,7 @@ EOF
 		exit 1
 	fi
 	if [ "${version}" = latest ]; then
-		download "https://api.github.com/repos/${repo}/releases/latest" "${tmp}/release.json"
-		version=$(sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "${tmp}/release.json")
+		version=$(latest_tag)
 	fi
 	case ${version} in
 		'' | *[!a-zA-Z0-9._+-]*)
@@ -126,11 +158,14 @@ EOF
 	esac
 	echo "building envctl ${version} from source"
 	if [ "${source_method}" = git ]; then
-		git clone --depth 1 --filter=blob:none --single-branch --no-checkout \
-			--branch "${version}" "https://github.com/${repo}.git" "${tmp}/source"
+		# Fetching the tag alone, not cloning it as a branch, keeps git from
+		# warning that an annotated tag "is not a commit".
+		git init --quiet "${tmp}/source"
 		# stdin avoids MSYS rewriting the sparse patterns as Windows paths.
 		printf '/Makefile\n/src/\n' | git -C "${tmp}/source" sparse-checkout set --no-cone --stdin
-		git -C "${tmp}/source" checkout --detach "refs/tags/${version}"
+		git -C "${tmp}/source" fetch --quiet --depth 1 --filter=blob:none \
+			"https://github.com/${repo}.git" "refs/tags/${version}"
+		git -C "${tmp}/source" checkout --quiet --detach FETCH_HEAD
 	else
 		download "https://github.com/${repo}/archive/refs/tags/${version}.tar.gz" "${tmp}/source.tar.gz"
 		tar -tzf "${tmp}/source.tar.gz" >"${tmp}/archive-files"
@@ -146,7 +181,9 @@ EOF
 		tar -xzf "${tmp}/source.tar.gz" -C "${tmp}/source" --strip-components=1 \
 			"${archive_root}/Makefile" "${archive_root}/src"
 	fi
-	"${build_make}" -C "${tmp}/source" all "VERSION=${version}" "CC=${compiler}" "EXE=${ext}"
+	# No -Werror: a new warning from this machine's compiler must not stop the install.
+	"${build_make}" -C "${tmp}/source" all "VERSION=${version}" "CC=${compiler}" "EXE=${ext}" \
+		"CFLAGS=-O2 -std=c11 -Isrc"
 	built_version=$("${tmp}/source/envctl${ext}" --version)
 	if [ "${built_version}" != "${version}" ]; then
 		echo "source build version mismatch: expected ${version}, got ${built_version}" >&2
@@ -157,7 +194,10 @@ EOF
 
 # A failed download selects the source fallback; download returns the client's status.
 # shellcheck disable=SC2310
-if download "${base}/${asset}" "${tmp}/${asset}"; then
+if [ -n "${ENVCTL_FROM_SOURCE:-}" ]; then
+	echo "ENVCTL_FROM_SOURCE is set; checking source-build requirements" >&2
+	build_from_source
+elif download "${base}/${asset}" "${tmp}/${asset}"; then
 	download "${base}/SHA256SUMS" "${tmp}/SHA256SUMS"
 
 	grep " ${asset}\$" "${tmp}/SHA256SUMS" >"${tmp}/expected"
@@ -198,7 +238,8 @@ fi
 
 mkdir -p "${dir}"
 install -m 755 "${tmp}/${asset}" "${dir}/envctl${ext}"
-echo "installed ${asset} ${version} -> ${dir}/envctl${ext}"
+installed=$("${dir}/envctl${ext}" --version)
+echo "installed envctl ${installed} (${os}-${arch}) -> ${dir}/envctl${ext}"
 
 case :${PATH}: in
 	*:${dir}:*) ;;

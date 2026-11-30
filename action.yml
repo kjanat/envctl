@@ -1,19 +1,23 @@
 ---
 name: Setup envctl
-description: Install a checksum-verified envctl release and add it to PATH.
+description: Build envctl from this action's source, or install a checksum-verified release, and add it to PATH.
 inputs:
   version:
-    description: "Release tag to install, or latest for the latest stable release."
-    default: "latest"
+    description: "Empty to build the source this action ref points to, or latest or a release tag to download that release."
+    default: ""
   token:
     description: Unused. Releases download from their public URLs without a token.
     default: ""
     deprecationMessage: The token input is no longer used and will be removed.
 outputs:
   version:
-    description: Installed release tag.
+    description: Version the installed binary reports.
   path:
     description: Full path to the installed executable.
+  sha256:
+    description: SHA-256 of the installed executable; a download matched the release's SHA256SUMS.
+  source:
+    description: built or downloaded.
 runs:
   using: node24
   main: action.mjs

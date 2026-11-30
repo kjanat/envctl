@@ -16,9 +16,10 @@ read -ra shells <<<"${COMPLETIONS_SHELLS:-bash zsh fish}"
 	exit 2
 }
 
-bin=${1:-}
+# The binary under test, from the first argument or ENVCTL.
+bin=${1:-${ENVCTL:-}}
 [[ -n ${bin} ]] || {
-	echo 'usage: completions.sh <path-to-envctl>' >&2
+	echo 'usage: completions.sh <path-to-envctl>, or set ENVCTL' >&2
 	exit 2
 }
 [[ ${bin} == /* || ${bin} == [A-Za-z]:* ]] || bin=${PWD}/${bin}

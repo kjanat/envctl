@@ -57,7 +57,7 @@ jobs:
           OCI_CREATED="$(jq -r .commit.committer.date <<< "${commit}")"
           export OCI_VERSION="${version}" OCI_REVISION OCI_CREATED
           digest="$(.github/docker-index.sh "${I}" dist "${tags[@]}")"
-          echo "digest=${digest}"       | tee -a "${GITHUB_OUTPUT}" | tee -a "${GITHUB_ENV}";
+          echo "digest=${digest}"   | tee -a "${GITHUB_OUTPUT}" | tee -a "${GITHUB_ENV}";
           echo "ref=${I}@${digest}" | tee -a "${GITHUB_OUTPUT}" | tee -a "${GITHUB_ENV}";
           echo "tags=${tags[*]}" >> "${GITHUB_ENV}"
           echo "Pushed ${I}@${digest} as ${tags[*]}"
@@ -129,29 +129,50 @@ jobs:
 
           if [[ -n "${hub:-}" ]]; then
           gh attestation verify "oci://${hub}" -R "${R}" --signer-workflow "${WF}"; fi
-      # The repository page on Docker Hub shows the README of the latest release.
-      # Docker Hub only lets a token with the Read, Write, Delete scope edit it.
       - name: Update the Docker Hub description
         if: *hub
         continue-on-error: true
-        shell: bash -euo pipefail {0}
+        shell: node {0}
         env:
           R: *repo
           USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
           TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
           SUMMARY: Edit one key in an env file without disturbing the rest, and keep secrets out of your terminal.
         run: |
-          if [[ " ${tags} " != *" latest "* ]]; then
-            echo "Kept the description: ${RELEASE_TAG} is not the latest release"
-            exit 0
-          fi
-          # Relative links point into the repository at the release's tag.
-          readme="$(sed -E "/^\[[^]]*\]: (https?:|#|mailto:)/! s#^(\[[^]]*\]: )([^ ]+)#\1https://github.com/${R}/blob/${RELEASE_TAG}/\2#" README.md)"
-          login="$(jq -n '{username: env.USERNAME, password: env.TOKEN}' |
-            curl -fsS -H 'Content-Type: application/json' -d @- https://hub.docker.com/v2/users/login)"
-          jwt="$(jq -r .token <<< "${login}")"
-          echo "::add-mask::${jwt}"
-          jq -n --arg full "${readme}" '{description: env.SUMMARY, full_description: $full}' |
-            curl -fsS -X PATCH -H "Authorization: JWT ${jwt}" -H 'Content-Type: application/json' -d @- \
-              "https://hub.docker.com/v2/repositories/${HUB#docker.io/}/" > /dev/null
-          echo "Updated the description of ${HUB} from ${RELEASE_TAG}'s README"
+          import { readFileSync } from "node:fs";
+          import { env, exit } from "node:process"
+
+          const { HUB, R, RELEASE_TAG, SUMMARY, TOKEN, USERNAME, tags } = env;
+          const api = "https://hub.docker.com/v2";
+
+          /** Sends JSON and returns the parsed reply, failing on any non-2xx status. */
+          async function send(method, url, body, jwt) {
+            const response = await fetch(url, {
+              method,
+              headers: { "Content-Type": "application/json", ...(jwt && { Authorization: `JWT ${jwt}` }) },
+              body: JSON.stringify(body),
+              signal: AbortSignal.timeout(30_000),
+            });
+            if (!response.ok) throw new Error(`${method} ${url}: ${response.status} ${await response.text()}`);
+            return response.json();
+          }
+
+          if (!tags.split(" ").includes("latest")) {
+            console.log(`Kept the description: ${RELEASE_TAG} is not the latest release`);
+            exit(0);
+          }
+          // Relative links point into the repository at the release's tag.
+          const readme = readFileSync("README.md", "utf8").replace(
+            /^(\[[^\]]*\]: )(?!https?:|#|mailto:)(\S+)/gm,
+            `$1https://github.com/${R}/blob/${RELEASE_TAG}/$2`,
+          );
+          try {
+            const { token } = await send("POST", `${api}/users/login`, { username: USERNAME, password: TOKEN });
+            console.log(`::add-mask::${token}`);
+            const repository = HUB.replace(/^docker\.io\//, "");
+            await send("PATCH", `${api}/repositories/${repository}/`, { description: SUMMARY, full_description: readme }, token);
+            console.log(`Updated the description of ${HUB} from ${RELEASE_TAG}'s README`);
+          } catch (error) {
+            console.error(`::error::${error.message}`);
+            process.exitCode = 1;
+          }
