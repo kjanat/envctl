@@ -53,6 +53,8 @@ MAN1   := man/envctl.1
 # backslashy $(HOME) to forward slashes (a bare '\' is an escape to sh). No-op
 # on Unix, where paths already use '/'.
 slash = $(subst \,/,$1)
+# Preserve the compiler's shell syntax as text when writing the stamp.
+shell_quote = '$(subst ','"'"',$1)'
 
 NPROCS := $(shell getconf _NPROCESSORS_ONLN 2>/dev/null || getconf NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.logicalcpu 2>/dev/null || nproc 2>/dev/null || echo 2)
 MAKEFLAGS += -j$(NPROCS)
@@ -66,13 +68,19 @@ all: $(BIN)
 # into obj/<name>/, so builds with different compilers never share objects, and
 # only what changed recompiles. $(call build,name,compiler variable,compile flags,
 # link flags,output file)
+# Check the configuration every time, but touch its stamp only on a change.
 define build
-obj/$1/%.o: src/%.c $$(STAMP)
+obj/$1/.build-configuration: FORCE
+	@mkdir -p "$$(@D)"
+	@printf '%s\n' $$(call shell_quote,$$($2) $$(CFLAGS) $3 $$(DEPFLAGS) -c) \
+		$$(call shell_quote,$$($2) $$(CFLAGS) $3 $4) > "$$@.tmp"
+	@if cmp -s "$$@.tmp" "$$@"; then rm -f "$$@.tmp"; else mv -f "$$@.tmp" "$$@"; fi
+obj/$1/%.o: src/%.c $$(STAMP) obj/$1/.build-configuration
 	@mkdir -p "$$(@D)"
 	$$($2) $$(CFLAGS) $3 $$(DEPFLAGS) -c -o $$@ $$<
-$5: $$(SRCS:src/%.c=obj/$1/%.o)
+$5: $$(SRCS:src/%.c=obj/$1/%.o) obj/$1/.build-configuration
 	@mkdir -p "$$(@D)"
-	$$($2) $$(CFLAGS) $3 $4 -o $$@ $$^
+	$$($2) $$(CFLAGS) $3 $4 -o $$@ $$(filter %.o,$$^)
 -include $$(SRCS:src/%.c=obj/$1/%.d)
 endef
 
