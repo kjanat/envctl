@@ -22,10 +22,19 @@ trap 'cd /; rm -rf "${work}"' EXIT INT TERM
 
 readonly clean_path=/usr/bin:/bin
 
+# Under MSYS2, Git Bash, and Cygwin the binary is native Windows: their ptys
+# reach it as pipes, their fifos cannot feed its stdin, and the runtime sorts
+# and augments the environment block it hands over.
+msys=no
+case $(uname -s) in
+	MINGW* | MSYS* | CYGWIN*) msys=yes ;;
+	*) ;;
+esac
+readonly msys
+
 # GNU script takes the command as one string, BSD script takes it as argv.
-# Neither exists on Windows, where pty cases report as skipped.
 pty_kind=none
-if command -v script >/dev/null 2>&1; then
+if [[ ${msys} == no ]] && command -v script >/dev/null 2>&1; then
 	if script --version >/dev/null 2>&1; then
 		pty_kind=gnu
 	else
@@ -41,24 +50,14 @@ fi
 readonly nosigpipe
 
 fifo_ok=no
-if command -v mkfifo >/dev/null 2>&1 \
+if [[ ${msys} == no ]] && command -v mkfifo >/dev/null 2>&1 \
 	&& mkfifo "${work}/.fifo-probe" >/dev/null 2>&1; then
 	fifo_ok=yes
 fi
-# MSYS fifos cannot feed a native binary's stdin.
-case $(uname -s) in
-	MINGW* | MSYS* | CYGWIN*) fifo_ok=no ;;
-	*) ;;
-esac
 readonly fifo_ok
 
-# The MSYS/Cygwin runtime sorts and augments the environment block handed to
-# native children, so environ-order expectations only hold on POSIX.
 env_order=yes
-case $(uname -s) in
-	MINGW* | MSYS* | CYGWIN*) env_order=no ;;
-	*) ;;
-esac
+[[ ${msys} == yes ]] && env_order=no
 readonly env_order
 
 # Some env implementations prepend assignments instead of appending them.
