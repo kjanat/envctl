@@ -29,10 +29,23 @@ jobs:
           - name: Install ${{ matrix.brew }}
             if: matrix.brew != '' # bash 3.2 ships with macOS and cannot run tests/completions.sh.
             run: brew untap aws/tap && brew install ${{ matrix.brew }}
+      - name: Keep temporary files on the D drive
+        if: runner.os == 'Windows'
+        run: |
+          tmp="$(cygpath -u "${RUNNER_TEMP}")"
+          [[ -d /d ]] && tmp=/d/tmp && mkdir -p "${tmp}"
+          echo "TMPDIR=${tmp}" | tee -a "${GITHUB_ENV}"
       - run: run -s make:test
         # make, not run: runner/run can't see targets created by $(eval)
       - name: Build and test the ${{ matrix.target }} release binary
         run: make ${{ format('check-dist-{0}', matrix.target) }}
+      - name: Build and test the ${{ matrix.target }} release binary with cl
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" && make check-dist-${{ matrix.target }} WINDOWS_TOOLCHAIN=cl"
+          exit $LASTEXITCODE
       - name: Test changes to the compiler and build flags
         if: runner.os == 'Linux'
         run: bash tests/build-configuration.sh

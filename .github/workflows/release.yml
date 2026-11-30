@@ -62,6 +62,12 @@ jobs:
           - name: Install ${{ matrix.brew }}
             if: matrix.brew != ''
             run: brew install ${{ matrix.brew }}
+      - name: Keep temporary files on the D drive
+        if: runner.os == 'Windows'
+        run: |
+          tmp="$(cygpath -u "${RUNNER_TEMP}")"
+          [[ -d /d ]] && tmp=/d/tmp && mkdir -p "${tmp}"
+          echo "TMPDIR=${tmp}" | tee -a "${GITHUB_ENV}"
         # Builds dist/envctl-<target>, checks its architecture and version, records
         # its toolchain, and runs the suite on the file the upload below ships.
       - name: Build and test envctl-${{ matrix.target }}
