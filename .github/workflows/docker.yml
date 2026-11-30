@@ -41,7 +41,7 @@ jobs:
     env:
       RELEASE_TAG: ${{ inputs.release_tag }}
       IMAGE: &image ${{ case(inputs.publish, 'ghcr.io', 'localhost:5000') }}/${{ github.repository }}
-      HUB: ${{ case(inputs.publish, 'docker.io', 'localhost:5000') }}/${{ vars.DOCKERHUB_USERNAME }}/envctl
+      HUB: ${{ case(inputs.publish, format('docker.io/{0}/envctl', vars.DOCKERHUB_USERNAME), format('localhost:5000/dockerhub/{0}', github.repository)) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with: { sparse-checkout: .github, persist-credentials: false }
@@ -62,7 +62,7 @@ jobs:
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         if: inputs.publish
         with: { registry: ghcr.io, username: "${{ github.actor }}", password: "${{ github.token }}" }
-      - name: Push the index
+      - name: Push the index by digest
         id: push
         shell: bash -euo pipefail {0}
         env:
@@ -90,27 +90,24 @@ jobs:
           OCI_REVISION="$(jq -r .sha <<< "${commit}")"
           OCI_CREATED="$(jq -r .commit.committer.date <<< "${commit}")"
           export OCI_VERSION="${version}" OCI_REVISION OCI_CREATED
-          digest="$(.github/docker-index.sh "${I}" dist "${tags[@]}")"
+          digest="$(.github/docker-index.sh "${I}" dist)"
           echo "digest=${digest}"   | tee -a "${GITHUB_OUTPUT}" | tee -a "${GITHUB_ENV}";
           echo "ref=${I}@${digest}" | tee -a "${GITHUB_OUTPUT}" | tee -a "${GITHUB_ENV}";
           echo "tags=${tags[*]}" >> "${GITHUB_ENV}"
           echo "revision=${OCI_REVISION}" >> "${GITHUB_ENV}"
-          echo "Pushed ${I}@${digest} as ${tags[*]}"
+          echo "Pushed ${I}@${digest}"
       # The same index, by the same digest, so the attestations below cover it.
       - if: vars.DOCKERHUB_USERNAME != '' && inputs.publish
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with: { username: "${{ vars.DOCKERHUB_USERNAME }}", password: "${{ secrets.DOCKERHUB_TOKEN }}" }
-      - name: Copy the index to Docker Hub
-        if: vars.DOCKERHUB_USERNAME != ''
+      - name: Copy the index by digest
+        if: "!inputs.publish || vars.DOCKERHUB_USERNAME != ''"
         shell: bash -euo pipefail {0}
         run: |
-          read -ra names <<< "${tags}"
-          oras cp "${ref}" "${HUB}:${names[0]}" > /dev/null
-          for name in "${names[@]:1}"; do oras tag "${HUB}:${names[0]}" "${name}" > /dev/null; done
-          copied="$(oras resolve "${HUB}:${names[0]}")"
-          test "${copied}" = "${digest}"
-          echo "hub=${HUB}@${digest}" >> "${GITHUB_ENV}"
-          echo "Copied to ${HUB}@${digest} as ${tags}"
+          hub="${HUB}@${digest}"
+          oras cp "${ref}" "${hub}"
+          test "$(oras resolve "${hub}")" = "${digest}"
+          echo "hub=${hub}" >> "${GITHUB_ENV}"
       # pyspdxtools checks the image SBOM, at the version .tool-versions sets.
       - name: Install spdx-tools
         uses: kjanat/mise-action@ba8cdde9e7e3d26d190654d59b29bfeef2fb285c # v6
@@ -177,6 +174,54 @@ jobs:
         if: ${{ !inputs.publish || (vars.DOCKERHUB_USERNAME != '' && contains(format(' {0} ', env.tags), ' latest ')) }}
         env: { R: *repo, DESCRIPTION_PATH: &description-path "${{ runner.temp }}/docker-hub-description.md" }
         run: node .github/prepare-docker-hub-description.mjs "${R}" "${revision}" "${RELEASE_TAG}" "${DESCRIPTION_PATH}"
+      - name: Confirm dry-run tags are still absent
+        if: ${{ !inputs.publish && !cancelled() && steps.push.outcome == 'success' }}
+        shell: bash -euo pipefail {0}
+        run: |
+          # Check this even when an earlier validation step failed.
+          read -ra names <<< "${tags}"
+          for repository in "${IMAGE}" "${HUB}"; do
+            for name in "${names[@]}"; do
+              status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
+                --header 'Accept: application/vnd.oci.image.index.v1+json' \
+                "http://${repository%%/*}/v2/${repository#*/}/manifests/${name}")"
+              if [[ "${status}" != 404 ]]; then
+                echo "::error::Expected no tag at ${repository}:${name}, got HTTP ${status}"
+                exit 1
+              fi
+            done
+          done
+      - name: Publish and verify image tags
+        if: success()
+        shell: bash -euo pipefail {0}
+        run: |
+          # Tag the verified digest directly, so retrying can repair a partial publish.
+          publish_tag() {
+            local index="$1" name="$2" tag_ref="${1%@*}:$2" resolved
+            if ! oras tag "${index}" "${name}" > /dev/null; then
+              echo "::error::Tag write failed for ${tag_ref}"
+              if resolved="$(oras resolve "${tag_ref}")"; then
+                echo "${tag_ref} currently resolves to ${resolved}"
+              fi
+              return 1
+            fi
+            echo "Tagged ${tag_ref} as ${digest}"
+            if ! resolved="$(oras resolve "${tag_ref}")"; then
+              echo "::error::Could not verify ${tag_ref}"
+              return 1
+            fi
+            if [[ "${resolved}" != "${digest}" ]]; then
+              echo "::error::${tag_ref} resolves to ${resolved}, expected ${digest}"
+              return 1
+            fi
+            echo "Verified ${tag_ref} at ${digest}"
+          }
+
+          read -ra names <<< "${tags}"
+          for name in "${names[@]}"; do
+            publish_tag "${ref}" "${name}"
+            if [[ -n "${hub:-}" ]]; then publish_tag "${hub}" "${name}"; fi
+          done
       - name: Update the Docker Hub description
         if: inputs.publish && vars.DOCKERHUB_USERNAME != '' && contains(format(' {0} ', env.tags), ' latest ')
         continue-on-error: true
