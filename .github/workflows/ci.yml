@@ -37,6 +37,13 @@ jobs:
         if: runner.os == 'macOS'
         run: minos=$(vtool -show-build dist/envctl-darwin-arm64 | tee /dev/stderr | awk '$1 == "minos" { print $2 }');
           test "${minos}" = 11.0
+      - name: Install spdx-tools
+        if: matrix.target == 'linux-amd64'
+        uses: kjanat/mise-action@ba8cdde9e7e3d26d190654d59b29bfeef2fb285c # v6
+        with: { install_args: "pypi:spdx-tools" }
+      - name: Test the release SBOM command line
+        if: matrix.target == 'linux-amd64'
+        run: node --test tests/sbom-cli.mjs
 
   # How users install envctl, each on a fresh checkout. Nothing is built there
   # yet, so the setup action's build from source really compiles.

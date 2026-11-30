@@ -119,7 +119,10 @@ function check({ version, created, copyright, files }) {
 	if (!/^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(version)) {
 		throw new Error(`Release version must be a SemVer tag such as v1.2.3 or v1.2.3-rc.1, not ${version}`);
 	}
-	if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(created)) {
+	if (
+		!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(created)
+		|| new Date(created).toJSON()?.replace(/\.000Z$/, "Z") !== created
+	) {
 		throw new Error(`Created time must be UTC seconds, not ${created}`);
 	}
 	if (!/^Copyright .+$/.test(copyright)) throw new Error(`Copyright must be one LICENSE line, not ${copyright}`);

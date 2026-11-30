@@ -117,6 +117,22 @@ test("malformed release inputs are rejected", () => {
 	assert.throws(() => spdxDocument({ ...source, files: [] }), /at least one binary/);
 });
 
+test("the release timestamp must be a real date and time in UTC seconds", () => {
+	for (
+		const created of [
+			"2026-99-99T99:99:99Z",
+			"2026-02-29T02:22:00Z",
+			"2026-04-31T02:22:00Z",
+			"2026-11-29T24:00:00Z",
+			"+010000-01-01T00:00:00Z",
+		]
+	) {
+		assert.throws(() => spdxDocument({ ...source, created }), /UTC seconds/);
+	}
+	const created = "2028-02-29T23:59:59Z";
+	assert.equal(spdxDocument({ ...source, created }).creationInfo.created, created);
+});
+
 const linuxInfo = `compiler=gcc
 compiler_version=15.2.0
 compiler_banner=gcc (Ubuntu 15.2.0-16ubuntu1) 15.2.0
