@@ -77,10 +77,11 @@ jobs:
           version="${RELEASE_TAG#v}"
           # OCI tags allow no `+`, which semver build metadata uses.
           tags=("${version//+/_}")
-          # Only the latest release moves the shorter tags. A dry run's release
-          # doesn't exist yet, so this asks whether it sorts last.
+          # Only the latest stable release moves the shorter tags. A dry run's
+          # release doesn't exist yet, so this asks whether it sorts last.
           latest="$(gh release view -R "${R}" --json tagName --jq .tagName)"
-          if [[ "$(printf '%s\n' "${latest}" "${RELEASE_TAG}" | sort -V | tail -n1)" == "${RELEASE_TAG}" ]]; then
+          newest="$(printf '%s\n' "${latest}" "${RELEASE_TAG}" | sort -V | tail -n1)"
+          if [[ "${RELEASE_TAG}" != *-* && "${newest}" == "${RELEASE_TAG}" ]]; then
             IFS=. read -r major minor _ <<< "${version}"
             tags+=("${major}.${minor}" "${major}" latest)
           fi

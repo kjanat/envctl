@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Version the binaries report. Defaults to the ref's name."
+        description: "Release tag the binaries report, such as v0.9.0."
         type: string
-        default: ""
+        required: true
 permissions: { contents: read }
 defaults: { run: { shell: bash } }
 jobs:
