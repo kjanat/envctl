@@ -6,6 +6,7 @@ import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
+import { buildInfoName, checkReleaseBinaries, releaseBinaryNames } from "./release-binaries.mjs";
 
 const repository = "kjanat/envctl";
 const homepage = `https://github.com/${repository}`;
@@ -127,6 +128,11 @@ function check({ version, created, copyright, files }) {
 	}
 	if (!/^Copyright .+$/.test(copyright)) throw new Error(`Copyright must be one LICENSE line, not ${copyright}`);
 	if (!files.length) throw new Error("An SBOM needs at least one binary");
+	const names = new Set();
+	for (const { name } of files) {
+		if (names.has(name)) throw new Error(`Duplicate release binary: ${name}`);
+		names.add(name);
+	}
 }
 
 /**
@@ -506,9 +512,11 @@ function git(...args) {
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
 	const dist = resolve(process.argv[2] || "dist");
-	const files = releaseFiles(dist);
+	const names = releaseBinaryNames();
+	checkReleaseBinaries(dist, names);
+	const files = names.map(name => ({ name, bytes: readFileSync(join(dist, name)) }));
 	const builds = files.flatMap(({ name }) => {
-		const info = join(dist, `build-info-${name.replace(/\.exe$/, "")}.txt`);
+		const info = join(dist, buildInfoName(name));
 		try {
 			return [parseBuildInfo(name, readFileSync(info, "utf8"))];
 		} catch (error) {
