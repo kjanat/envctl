@@ -182,18 +182,20 @@ A working redaction bypass is not an issue; see [SECURITY.md].
 
 ## Releasing
 
-Push a version tag; CI builds the six artifacts, writes `SHA256SUMS`, attests
+Push a version tag; CI builds the seven binaries, writes `SHA256SUMS`, attests
 build provenance, and publishes a GitHub Release:
 
 ```sh
-git tag -s v0.2.0 -m "v0.2.0"
-git push origin v0.2.0
+git tag -s v0.9.0 --cleanup=whitespace -F notes.md
+git push origin v0.9.0
 ```
 
 The tag's message body becomes the release notes, with the generated commit list
 appended below it, so write the tag for a reader who was not here. The first
-line is the version alone; everything after the blank line is published. An
-empty body fails the release job rather than shipping a bare commit list.
+line is the version alone; everything after the blank line is published, with
+each paragraph joined onto one line. An empty body fails the release job rather
+than shipping a bare commit list. `--cleanup=whitespace` keeps lines that start
+with `#`, which git otherwise drops as comments.
 
 The workflow appends the build attestation link and a verification command to
 the release notes. Each binary's architecture and embedded version are checked
