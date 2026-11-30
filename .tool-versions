@@ -3,7 +3,7 @@ cargo:rshellcheck       1
 github:kjanat/kprint    0.65
 github:kjanat/runner    0.28
 github:tombi-toml/tombi 1
-nodejs                  24
+nodejs                  26
 npm                     12
 npm:renovate            45
 npm:tsrs                latest
