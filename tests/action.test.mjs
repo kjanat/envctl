@@ -33,6 +33,9 @@ const sums = [
 function fixture(t, changes = {}) {
 	const root = mkdtempSync(join(tmpdir(), "envctl-action-test-"));
 	t.after(() => rmSync(root, { recursive: true, force: true }));
+	// The action's log lines include ::warning::, which Actions would show as
+	// real annotations on the run that executes these tests.
+	t.mock.method(console, "log", () => {});
 	/** @type {NodeJS.ProcessEnv} */
 	const env = {
 		RUNNER_TEMP: root,
