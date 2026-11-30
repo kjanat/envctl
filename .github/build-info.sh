@@ -98,7 +98,7 @@ case "${os}" in
 	windows)
 		# crtversion.h belongs to the Visual C++ toolset whose static runtime is linked
 		source="$(mktemp -d)/probe.c"
-		printf '#ifdef _MSC_VER\n#include <crtversion.h>\nmsvc _VC_CRT_MAJOR_VERSION._VC_CRT_MINOR_VERSION._VC_CRT_BUILD_VERSION\n#else\n#include <_mingw.h>\nmingw __MINGW64_VERSION_STR\n#endif\n' >"${source}"
+		printf '#ifdef _MSC_VER\n#include <crtversion.h>\nmsvc _VC_CRT_MAJOR_VERSION . _VC_CRT_MINOR_VERSION . _VC_CRT_BUILD_VERSION\n#else\n#include <_mingw.h>\nmingw __MINGW64_VERSION_STR\n#endif\n' >"${source}"
 		# cl preprocesses only files, with -EP rather than -E -P
 		if [[ "${compiler}" == MSVC ]]; then
 			probe="$("${cc[@]}" -nologo -EP "${source}" 2>/dev/null)"
