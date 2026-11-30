@@ -33,6 +33,9 @@ jobs:
         # make, not run: runner/run can't see targets created by $(eval)
       - name: Build and test the ${{ matrix.target }} release binary
         run: make ${{ format('check-dist-{0}', matrix.target) }}
+      - name: Test changes to the compiler and build flags
+        if: runner.os == 'Linux'
+        run: bash tests/build-configuration.sh
       - name: Check macOS deployment target
         if: runner.os == 'macOS'
         run: minos=$(vtool -show-build dist/envctl-darwin-arm64 | tee /dev/stderr | awk '$1 == "minos" { print $2 }');
