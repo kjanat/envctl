@@ -194,6 +194,11 @@ the release notes. Each binary's architecture and embedded version are checked
 before upload. Windows ARM64 builds use the MSYS2 CLANGARM64 toolchain; a runner
 with an ARM64 CPU can still have an x64 compiler on its default `PATH`.
 
+The release then publishes the container image with `docker.yml`. To rebuild an
+existing release's image, run `docker.yml` with its tag and `publish` ticked. A
+rebuild uses the current distroless base, so the version tag moves to a new
+digest that includes the base's fixes.
+
 [`kprint.toml`]: kprint.toml
 [`tests/run.sh`]: tests/run.sh
 [`tests/completions.sh`]: tests/completions.sh
