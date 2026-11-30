@@ -79,7 +79,8 @@ jobs:
           tags=("${version//+/_}")
           # Only the latest stable release moves the shorter tags. A dry run's
           # release doesn't exist yet, so this asks whether it sorts last.
-          latest="$(gh release view -R "${R}" --json tagName --jq .tagName)"
+          latest="$(gh api graphql --jq '.data.repository.latestRelease.tagName // ""' \
+            -f query="{ repository(owner: \"${R%/*}\", name: \"${R#*/}\") { latestRelease { tagName } } }")"
           newest="$(printf '%s\n' "${latest}" "${RELEASE_TAG}" | sort -V | tail -n1)"
           if [[ "${RELEASE_TAG}" != *-* && "${newest}" == "${RELEASE_TAG}" ]]; then
             IFS=. read -r major minor _ <<< "${version}"
