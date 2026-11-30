@@ -201,6 +201,10 @@ const imageSource = {
 	digest: `sha256:${"a".repeat(64)}`,
 	base: { name: "gcr.io/distroless/static-debian13", tag: "nonroot", digest: `sha256:${"b".repeat(64)}` },
 	distro: "debian-13",
+	manifests: [
+		{ platform: "linux/amd64", digest: `sha256:${"c".repeat(64)}`, image: true },
+		{ platform: "windows/amd64", digest: `sha256:${"d".repeat(64)}`, image: false },
+	],
 	packages: [
 		{ name: "tzdata", version: "2026a-0+deb13u1", arch: "all" },
 		{ name: "base-files", version: "13.8+deb13u2", arch: "arm64" },
@@ -209,23 +213,37 @@ const imageSource = {
 	files: source.files,
 };
 
-test("the image SBOM describes the index, envctl, and the base's Debian packages", () => {
+test("the image SBOM describes the index, each platform's manifest, envctl, and the base", () => {
 	const doc = imageSpdxDocument(imageSource);
 	assert.equal(doc.name, "ghcr.io/kjanat/envctl-0.8.1");
 	assert.match(doc.documentNamespace, /^https:\/\/github\.com\/kjanat\/envctl\/spdx\/image\/v0\.8\.1\/[0-9a-f]{64}$/);
-	const [image, envctl, base, ...debs] = doc.packages;
+	const [image, envctl, linux, windows, base, ...debs] = doc.packages;
 	assert.equal(image.primaryPackagePurpose, "CONTAINER");
-	const sha1s = doc.files.map(f => f.checksums[0].checksumValue).sort().join("");
-	assert.equal(image.filesAnalyzed, true);
-	assert.equal(
-		image.packageVerificationCode?.packageVerificationCodeValue,
-		createHash("sha1").update(sha1s).digest("hex"),
-	);
+	assert.equal(image.filesAnalyzed, false, "the index holds manifests, not files");
 	assert.equal(
 		image.externalRefs?.[0].referenceLocator,
 		`pkg:oci/envctl@sha256%3A${"a".repeat(64)}?repository_url=ghcr.io/kjanat/envctl&tag=0.8.1`,
 	);
 	assert.equal(envctl.downloadLocation, "git+https://github.com/kjanat/envctl@v0.8.1");
+
+	assert.deepEqual([linux.name, linux.primaryPackagePurpose], ["ghcr.io/kjanat/envctl for linux/amd64", "CONTAINER"]);
+	assert.deepEqual(
+		[windows.name, windows.primaryPackagePurpose],
+		["ghcr.io/kjanat/envctl for windows/amd64", "ARCHIVE"],
+	);
+	assert.equal(
+		linux.externalRefs?.[0].referenceLocator,
+		`pkg:oci/envctl@sha256%3A${"c".repeat(64)}?arch=amd64&repository_url=ghcr.io/kjanat/envctl&tag=0.8.1`,
+	);
+	// Files are named where they install, relative to their manifest.
+	assert.deepEqual(doc.files.map(f => f.fileName), ["./usr/local/bin/envctl", "./usr/local/bin/envctl.exe"]);
+	[linux, windows].forEach((pkg, i) => {
+		assert.equal(pkg.filesAnalyzed, true);
+		assert.equal(
+			pkg.packageVerificationCode?.packageVerificationCodeValue,
+			createHash("sha1").update(doc.files[i].checksums[0].checksumValue).digest("hex"),
+		);
+	});
 	assert.equal(
 		base.externalRefs?.[0].referenceLocator,
 		`pkg:oci/static-debian13@sha256%3A${"b".repeat(64)}?repository_url=gcr.io/distroless/static-debian13&tag=nonroot`,
@@ -235,12 +253,21 @@ test("the image SBOM describes the index, envctl, and the base's Debian packages
 		"pkg:deb/debian/base-files@13.8%2Bdeb13u2?arch=arm64&distro=debian-13",
 		"pkg:deb/debian/tzdata@2026a-0%2Bdeb13u1?arch=all&distro=debian-13",
 	]);
+
 	const rel = doc.relationships.map(r => `${r.spdxElementId} ${r.relationshipType} ${r.relatedSpdxElement}`);
-	assert.ok(rel.includes("SPDXRef-DOCUMENT DESCRIBES SPDXRef-Package-image"));
-	assert.ok(rel.includes("SPDXRef-Package-image DESCENDANT_OF SPDXRef-Package-base"));
-	assert.ok(rel.includes("SPDXRef-Package-image CONTAINS SPDXRef-Package-envctl"));
-	assert.ok(rel.includes("SPDXRef-Package-base CONTAINS SPDXRef-Package-deb-tzdata-all"));
-	assert.ok(rel.includes("SPDXRef-Package-image CONTAINS SPDXRef-File-envctl-linux-amd64"));
+	for (
+		const expected of [
+			"SPDXRef-DOCUMENT DESCRIBES SPDXRef-Package-image",
+			"SPDXRef-Package-image CONTAINS SPDXRef-Package-envctl",
+			"SPDXRef-Package-image CONTAINS SPDXRef-Package-manifest-linux-amd64",
+			"SPDXRef-Package-manifest-linux-amd64 DESCENDANT_OF SPDXRef-Package-base",
+			"SPDXRef-Package-manifest-linux-amd64 CONTAINS SPDXRef-File-envctl-linux-amd64",
+			"SPDXRef-Package-manifest-windows-amd64 CONTAINS SPDXRef-File-envctl-windows-amd64.exe",
+			"SPDXRef-File-envctl-linux-amd64 GENERATED_FROM SPDXRef-Package-envctl",
+			"SPDXRef-Package-base CONTAINS SPDXRef-Package-deb-tzdata-all",
+		]
+	) assert.ok(rel.includes(expected), expected);
+	assert.ok(!rel.includes("SPDXRef-Package-manifest-windows-amd64 DESCENDANT_OF SPDXRef-Package-base"));
 	const ids = new Set([...doc.packages, ...doc.files].map(e => e.SPDXID));
 	assert.equal(ids.size, doc.packages.length + doc.files.length, "SPDX IDs are unique");
 	for (const r of doc.relationships) {
@@ -253,6 +280,10 @@ test("malformed image inputs are rejected", () => {
 	assert.throws(() => imageSpdxDocument({ ...imageSource, digest: "sha256:abc" }), /image digest/);
 	assert.throws(() => imageSpdxDocument({ ...imageSource, distro: "trixie" }), /debian-13/);
 	assert.throws(() => imageSpdxDocument({ ...imageSource, files: [] }), /at least one binary/);
+	assert.throws(
+		() => imageSpdxDocument({ ...imageSource, manifests: imageSource.manifests.slice(0, 1) }),
+		/No manifest/,
+	);
 });
 
 test("the CPE escapes build metadata while the purl percent-encodes it", () => {

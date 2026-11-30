@@ -64,6 +64,13 @@ const licenseListVersion = "3.27";
  */
 
 /**
+ * @typedef {object} ImageManifest One platform's manifest in the index.
+ * @property {string} platform Such as `linux/amd64`.
+ * @property {string} digest
+ * @property {boolean} image Whether it is a runnable image, not an artifact for `oras pull`.
+ */
+
+/**
  * @typedef {object} ImageSource
  * @property {string} version Release tag, such as `v0.8.1`.
  * @property {string} created UTC seconds.
@@ -72,6 +79,7 @@ const licenseListVersion = "3.27";
  * @property {string} digest The index digest.
  * @property {{ name: string, tag: string, digest: string }} base The distroless base image.
  * @property {string} distro Debian release of the base, such as `debian-13`.
+ * @property {ImageManifest[]} manifests
  * @property {ImagePackage[]} packages
  * @property {ReleaseFile[]} files The binaries the index holds.
  */
@@ -357,14 +365,15 @@ export function spdxDocument({ version, commit, created, copyright, files, build
 }
 
 /**
- * The image SBOM: the index, envctl and its binaries, and the distroless base
- * with its Debian packages.
+ * The image SBOM: the index, a package for each platform's manifest holding
+ * the binary at the path it installs to, envctl, and the distroless base with
+ * its Debian packages.
  * @param {ImageSource} source
  */
 export function imageSpdxDocument(source) {
-	const { version, created, copyright, image, digest, base, distro, packages, files } = source;
+	const { version, created, copyright, image, digest, base, distro, manifests, packages, files } = source;
 	check({ version, created, copyright, files });
-	for (const d of [digest, base.digest]) {
+	for (const d of [digest, base.digest, ...manifests.map(m => m.digest)]) {
 		if (!/^sha256:[0-9a-f]{64}$/.test(d)) throw new Error(`Not an image digest: ${d}`);
 	}
 	if (!/^[a-z]+-\d+$/.test(distro)) throw new Error(`Distro must be like debian-13, not ${distro}`);
@@ -372,18 +381,50 @@ export function imageSpdxDocument(source) {
 	const debs = [...packages].sort((a, b) => a.name.localeCompare(b.name) || a.arch.localeCompare(b.arch));
 	/**
 	 * Such as `pkg:oci/debian@sha256%3A...?repository_url=docker.io/library/debian&tag=latest`.
-	 * @param {string} reference @param {string} d @param {string} t
+	 * @param {string} reference @param {string} d @param {string} t @param {string} [arch]
 	 */
-	const oci = (reference, d, t) =>
-		`pkg:oci/${reference.slice(reference.lastIndexOf("/") + 1)}@${encodeURIComponent(d)}`
-		+ `?repository_url=${reference}&tag=${encodeURIComponent(t)}`;
+	const oci = (reference, d, t, arch) =>
+		`pkg:oci/${reference.slice(reference.lastIndexOf("/") + 1)}@${encodeURIComponent(d)}?`
+		+ (arch ? `arch=${arch}&` : "")
+		+ `repository_url=${reference}&tag=${encodeURIComponent(t)}`;
 	const imageId = "SPDXRef-Package-image";
 	const baseId = "SPDXRef-Package-base";
 	const tag = version.slice(1);
-	const entries = fileEntries(sorted, copyright);
-	// The image holds the binaries as files, which SPDX allows only when its
-	// files are analysed and summed into a verification code.
-	const sha1s = entries.map(file => file.checksums[0].checksumValue).sort().join("");
+	const supplier = `Person: ${copyrightHolder(copyright)}`;
+
+	// Each binary sits at usr/local/bin/envctl in its own platform's manifest,
+	// so each manifest is a package and the file is named relative to it.
+	const platforms = fileEntries(sorted, copyright).map((file, i) => {
+		const { name } = sorted[i];
+		const platform = platformOf(name);
+		const manifest = manifests.find(m => m.platform === platform);
+		if (!manifest) throw new Error(`No manifest in the index for ${name}`);
+		const [, arch] = platform.split("/");
+		return {
+			manifest,
+			file: {
+				...file,
+				fileName: `./usr/local/bin/envctl${name.endsWith(".exe") ? ".exe" : ""}`,
+				comment: `envctl executable for ${platform}, the release asset ${name}.`,
+			},
+			pkg: {
+				name: `${image} for ${platform}`,
+				SPDXID: spdxId("Package", `manifest-${platform}`),
+				versionInfo: tag,
+				supplier,
+				...unanalysed,
+				// SPDX lets a package contain files only when it sums them.
+				filesAnalyzed: true,
+				packageVerificationCode: {
+					packageVerificationCodeValue: createHash("sha1").update(file.checksums[0].checksumValue).digest("hex"),
+				},
+				licenseInfoFromFiles: ["MIT"],
+				primaryPackagePurpose: manifest.image ? "CONTAINER" : "ARCHIVE",
+				comment: manifest.image ? "Runs with docker run." : "An artifact for oras pull.",
+				externalRefs: [externalRef("purl", oci(image, manifest.digest, tag, arch))],
+			},
+		};
+	});
 
 	const head = header(`${image}-${tag}`, created, copyright, "envctl-image-sbom");
 	const body = {
@@ -392,19 +433,15 @@ export function imageSpdxDocument(source) {
 				name: image,
 				SPDXID: imageId,
 				versionInfo: tag,
-				supplier: `Person: ${copyrightHolder(copyright)}`,
+				supplier,
 				...unanalysed,
-				filesAnalyzed: true,
-				packageVerificationCode: {
-					packageVerificationCodeValue: createHash("sha1").update(sha1s).digest("hex"),
-				},
-				licenseInfoFromFiles: ["MIT"],
 				homepage,
 				summary: "envctl for docker run, and every release binary for oras pull.",
 				primaryPackagePurpose: "CONTAINER",
 				externalRefs: [externalRef("purl", oci(image, digest, tag))],
 			},
 			envctlPackage({ version, ref: version, created, copyright }),
+			...platforms.map(p => p.pkg),
 			{
 				name: base.name,
 				SPDXID: baseId,
@@ -427,15 +464,16 @@ export function imageSpdxDocument(source) {
 				],
 			})),
 		]),
-		files: entries,
+		files: platforms.map(p => p.file),
 		relationships: [
 			relation("SPDXRef-DOCUMENT", "DESCRIBES", imageId),
 			relation(imageId, "CONTAINS", packageId),
-			relation(imageId, "DESCENDANT_OF", baseId),
 			...debs.map(deb => relation(baseId, "CONTAINS", spdxId("Package", `deb-${deb.name}-${deb.arch}`))),
-			...sorted.flatMap(({ name }) => [
-				relation(imageId, "CONTAINS", spdxId("File", name)),
-				relation(spdxId("File", name), "GENERATED_FROM", packageId),
+			...platforms.flatMap(({ manifest, file, pkg }) => [
+				relation(imageId, "CONTAINS", pkg.SPDXID),
+				...(manifest.image ? [relation(pkg.SPDXID, "DESCENDANT_OF", baseId)] : []),
+				relation(pkg.SPDXID, "CONTAINS", file.SPDXID),
+				relation(file.SPDXID, "GENERATED_FROM", packageId),
 			]),
 		],
 	};

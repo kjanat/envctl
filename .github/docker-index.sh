@@ -224,9 +224,11 @@ done
 if [[ -n "${IMAGE_INFO:-}" ]]; then
 	[[ "${base}" =~ -(debian)([0-9]+): ]]
 	jq -n --arg name "${base%:*}" --arg tag "${base##*:}" --arg digest "${base_digest}" \
-		--arg distro "${BASH_REMATCH[1]}-${BASH_REMATCH[2]}" --rawfile tsv "${work}/packages.tsv" '{
+		--arg distro "${BASH_REMATCH[1]}-${BASH_REMATCH[2]}" --rawfile tsv "${work}/packages.tsv" \
+		--argjson manifests "${manifests}" '{
       base: {name: $name, tag: $tag, digest: $digest},
       distro: $distro,
+      manifests: ($manifests | map({platform: "\(.platform.os)/\(.platform.architecture)", digest, image: (.artifactType == null)})),
       packages: ($tsv | split("\n") | map(select(length > 0) | split("\t") | {name: .[0], version: .[1], arch: .[2]})
         | unique)
     }' >"${IMAGE_INFO}"

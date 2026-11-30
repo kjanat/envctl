@@ -10,7 +10,7 @@ import { imageSpdxDocument, licenseCopyright, releaseFiles } from "./sbom.mjs";
 
 const [image, digest, version, dist, info, out] = process.argv.slice(2);
 if (!out) throw new Error("Usage: image-sbom.mjs <image> <index digest> <release tag> <dist dir> <image info> <out>");
-const { base, distro, packages } = JSON.parse(readFileSync(info, "utf8"));
+const { base, distro, manifests, packages } = JSON.parse(readFileSync(info, "utf8"));
 const document = imageSpdxDocument({
 	version,
 	created: new Date().toISOString().replace(/\.\d{3}Z$/, "Z"),
@@ -19,6 +19,7 @@ const document = imageSpdxDocument({
 	digest,
 	base,
 	distro,
+	manifests,
 	packages,
 	files: releaseFiles(dist),
 });
