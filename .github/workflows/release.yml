@@ -82,9 +82,7 @@ jobs:
     timeout-minutes: 10
     permissions: { contents: write, id-token: write, attestations: write }
     steps:
-      - parallel:
-          - *CO
-          - uses: kjanat/runner@b32ea932a1813ae0be44e755c16df9f9f5ca86a4 # v0
+      - *CO
       - name: Release notes from the tag message
         run: |
           git fetch --force origin "refs/tags/${GITHUB_REF_NAME}:refs/tags/${GITHUB_REF_NAME}"
@@ -95,6 +93,10 @@ jobs:
           }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with: { path: dist, merge-multiple: true }
+      # pyspdxtools checks the SBOM before anything signs it, at the version .tool-versions sets.
+      - name: Install spdx-tools
+        uses: kjanat/mise-action@ba8cdde9e7e3d26d190654d59b29bfeef2fb285c # v6
+        with: { install_args: "pypi:spdx-tools github:kjanat/runner" }
       - name: Checksums and SBOM
         run: run -s checksums sbom
       - name: Attest build provenance

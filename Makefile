@@ -148,8 +148,10 @@ $(eval $(call release,freebsd-arm64,FREEBSD_ARM64_CC,,-static -s,))
 checksums:
 	@cd "$(DIST)" && sha256sum envctl-* > SHA256SUMS && cat SHA256SUMS
 
+# Writes the release SBOM and has pyspdxtools (spdx-tools) check it against SPDX 2.3.
 sbom:
 	@node .github/sbom.mjs "$(DIST)"
+	pyspdxtools -i "$(DIST)/envctl.spdx.json"
 
 install: $(BIN)
 	mkdir -p "$(call slash,$(PREFIX))/bin"

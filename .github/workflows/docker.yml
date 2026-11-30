@@ -36,8 +36,8 @@ jobs:
       - name: Verify the release
         working-directory: dist
         run: sha256sum --check --strict SHA256SUMS
-      - uses: oras-project/setup-oras@ac735097e22fe643015b0d19645f7c9a69942128 # v2
-        with: { version: 1.3.6, token: "${{ github.token }}" }
+      - uses: oras-project/setup-oras@ac735097e22fe643015b0d19645f7c9a69942128 # v2.0.4
+        with: { version: 1.4.0, token: "${{ github.token }}" }
       # oras and gh read the credentials docker stores.
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with: { registry: ghcr.io, username: "${{ github.actor }}", password: "${{ github.token }}" }
@@ -80,9 +80,15 @@ jobs:
           test "${copied}" = "${digest}"
           echo "hub=${HUB}@${digest}" >> "${GITHUB_ENV}"
           echo "Copied to ${HUB}@${digest} as ${tags}"
+      # pyspdxtools checks the image SBOM, at the version .tool-versions sets.
+      - name: Install spdx-tools
+        uses: kjanat/mise-action@ba8cdde9e7e3d26d190654d59b29bfeef2fb285c # v6
+        with: { install_args: "pypi:spdx-tools nodejs" }
       - name: Write the image SBOM
         env: { I: *image, INFO: *info, SBP: &sbp "${{ runner.temp }}/envctl-image.spdx.json" }
+        # checked against SPDX 2.3 before the attestation signs it
         run: node .github/image-sbom.mjs "${I}" "${digest}" "${RELEASE_TAG}" dist "${INFO}" "${SBP}"
+          && pyspdxtools -i "${SBP}"
       - name: Attest build provenance
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         with: { subject-name: *image, subject-digest: &digest "${{ steps.push.outputs.digest }}", push-to-registry: false }
