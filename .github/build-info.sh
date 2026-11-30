@@ -17,10 +17,10 @@ os="${name#envctl-}"
 os="${os%%-*}"
 out="$(dirname "${binary}")/build-info-${name}.txt"
 
-# the first line of a command's output
+# the first line of a command's output, even when it fails, as cl without a source file does
 first() {
 	local text
-	text="$("$@" 2>&1)"
+	text="$("$@" 2>&1)" || true
 	text="${text%%$'\n'*}"
 	printf '%s' "${text%$'\r'}"
 }
@@ -32,14 +32,20 @@ os_release() {
 	printf '%s' "${value%\"}"
 }
 
-banner="$(first "${cc[@]}" --version)"
+# cl reads extra options from CL and _CL_, and /nologo there would hide its banner.
+banner="$(CL='' _CL_='' first "${cc[@]}" --version)"
 # gcc's -dumpversion can be only the major version
 case "${banner}" in
+	Microsoft*) compiler=MSVC dump= ;;
 	Apple\ clang*) compiler="Apple clang" dump=-dumpversion ;;
 	*clang*) compiler=clang dump=-dumpversion ;;
 	*) compiler=gcc dump=-dumpfullversion ;;
 esac
-version="$(first "${cc[@]}" "${dump}")"
+if [[ -n "${dump}" ]]; then
+	version="$(first "${cc[@]}" "${dump}")"
+else
+	version="$(sed -n 's/.* Version \([0-9.]*\).*/\1/p' <<<"${banner}")"
+fi
 {
 	echo "compiler=${compiler}"
 	echo "compiler_version=${version}"
@@ -91,14 +97,32 @@ case "${os}" in
 		} >>"${out}"
 		;;
 	windows)
-		mingw="$(printf '#include <_mingw.h>\n__MINGW64_VERSION_STR\n' | "${cc[@]}" -E -P -x c -)"
-		mingw="${mingw##*$'\n'}"
-		mingw="${mingw//[\"$'\r' ]/}"
-		{
-			echo "libc=mingw-w64 runtime"
-			echo "libc_version=${mingw}"
-			echo "libc_purl=pkg:generic/mingw-w64@${mingw}"
-		} >>"${out}"
+		# crtversion.h belongs to the Visual C++ toolset whose static runtime is linked
+		source="$(mktemp -d)/probe.c"
+		printf '#ifdef _MSC_VER\n#include <crtversion.h>\nmsvc _VC_CRT_MAJOR_VERSION . _VC_CRT_MINOR_VERSION . _VC_CRT_BUILD_VERSION\n#else\n#include <_mingw.h>\nmingw __MINGW64_VERSION_STR\n#endif\n' >"${source}"
+		# cl preprocesses only files, with -EP rather than -E -P
+		if [[ "${compiler}" == MSVC ]]; then
+			probe="$("${cc[@]}" -nologo -EP "${source}" 2>/dev/null)"
+		else
+			probe="$("${cc[@]}" -E -P "${source}")"
+		fi
+		probe="${probe##*$'\n'}"
+		probe="${probe//[\"$'\r']/}"
+		read -r runtime version <<<"${probe}"
+		version="${version// /}"
+		if [[ "${runtime}" == msvc ]]; then
+			{
+				echo "libc=Microsoft C runtime"
+				echo "libc_version=${version}"
+				echo "libc_purl=pkg:generic/msvc-runtime@${version}"
+			} >>"${out}"
+		else
+			{
+				echo "libc=mingw-w64 runtime"
+				echo "libc_version=${version}"
+				echo "libc_purl=pkg:generic/mingw-w64@${version}"
+			} >>"${out}"
+		fi
 		;;
 	darwin) ;; # libSystem is linked dynamically and ships with macOS
 	*)

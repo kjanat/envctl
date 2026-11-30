@@ -1,3 +1,58 @@
+# Windows has three toolchains. Unless WINDOWS_TOOLCHAIN names one, the first
+# one installed is used:
+#   msvc   clang targeting MSVC, with the latest Visual Studio's headers,
+#          libraries, and linker, which clang finds itself. MSVC_CLANG names the
+#          clang: the one on PATH, else Visual Studio's own, else LLVM's.
+#   cl     Visual Studio's compiler, when a developer prompt (vcvars) set it up.
+#   mingw  MinGW-w64: gcc, or MSYS2's clang for ARM64.
+# msvc and cl link the static C runtime, so the binary needs no redistributable.
+ifeq ($(OS),Windows_NT)
+# A clang counts when it targets MSVC and finds Visual Studio's and the Windows
+# SDK's headers, not merely when it is installed.
+msvc_clang = $(if $(findstring -windows-msvc,$(shell $1 -dumpmachine 2>/dev/null)),$(if \
+               $(shell printf '\043include <stdio.h>\n' | $1 -E -x c - >/dev/null 2>&1 && echo ok),$1))
+ifeq ($(origin MSVC_CLANG),undefined)
+VS_PATH    := $(subst \,/,$(shell "C:/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe" \
+                -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Llvm.Clang \
+                -property installationPath 2>/dev/null))
+VS_HOST    := $(if $(filter ARM64,$(PROCESSOR_ARCHITECTURE) $(PROCESSOR_ARCHITEW6432)),ARM64,x64)
+MSVC_CLANG := $(strip $(or $(call msvc_clang,clang), \
+                $(if $(VS_PATH),$(call msvc_clang,"$(VS_PATH)/VC/Tools/Llvm/$(VS_HOST)/bin/clang.exe")), \
+                $(call msvc_clang,"C:/Program Files/LLVM/bin/clang.exe")))
+endif
+ifeq ($(origin WINDOWS_TOOLCHAIN),undefined)
+WINDOWS_TOOLCHAIN := $(or $(if $(MSVC_CLANG),msvc),$(if $(INCLUDE),$(if $(shell command -v cl 2>/dev/null),cl)),mingw)
+endif
+endif
+ifeq ($(WINDOWS_TOOLCHAIN),msvc)
+WINDOWS_AMD64_CC ?= $(MSVC_CLANG) --target=x86_64-pc-windows-msvc
+WINDOWS_ARM64_CC ?= $(MSVC_CLANG) --target=aarch64-pc-windows-msvc
+WINDOWS_CFLAGS   := -fms-runtime-lib=static
+ifeq ($(origin CC),default)
+CC := $(MSVC_CLANG)
+endif
+else ifeq ($(WINDOWS_TOOLCHAIN),cl)
+# cl builds for the architecture its developer prompt was set up for.
+WINDOWS_AMD64_CC ?= cl
+WINDOWS_ARM64_CC ?= cl
+WINDOWS_CFLAGS   := -MT
+CFLAGS   ?= -nologo -O2 -W4 -WX -std:c11 -Isrc
+# cl writes no dependency files, so every object depends on every header.
+DEPFLAGS ?=
+HEADERS  := $(wildcard src/*.h)
+OBJ_OUT  := -Fo
+EXE_OUT  := -Fe
+ifeq ($(origin CC),default)
+CC := cl
+endif
+else
+WINDOWS_AMD64_CC ?= gcc
+WINDOWS_ARM64_CC ?= clang --target=aarch64-w64-windows-gnu
+WINDOWS_LDFLAGS  := -static -s
+endif
+OBJ_OUT ?= -o
+EXE_OUT ?= -o
+
 CC       ?= cc
 HOSTCC   ?= $(CC)
 CFLAGS   ?= -O2 -Wall -Wextra -Werror -Wpedantic -Wshadow -std=c11 -Isrc
@@ -8,14 +63,16 @@ VERSION  := $(or $(shell git describe --tags --abbrev --dirty 2>/dev/null),$(she
 endif
 export VERSION
 override CFLAGS += -DENVCTL_VERSION='"$(VERSION)"'
+ifneq ($(filter msvc cl,$(WINDOWS_TOOLCHAIN)),)
+# Microsoft's C runtime marks standard and POSIX names deprecated in favour of its own.
+override CFLAGS += -D_CRT_SECURE_NO_WARNINGS -D_CRT_NONSTDC_NO_DEPRECATE
+endif
 # -MMD -MP: emit .d dependency files so .h edits rebuild the right .o files.
 DEPFLAGS ?= -MMD -MP
 PREFIX   ?= $(HOME)/.local
 DIST     ?= dist
 
-SRCS := src/util.c src/agent.c src/cli.c src/complete.c src/module.c src/help.c src/lines.c src/entropy.c \
-        src/redact.c src/mask.c src/filter.c src/envsrc.c src/diff.c \
-        src/fileio.c src/main.c
+SRCS := $(sort $(wildcard src/*.c))
 
 # git describe reports a new version without any source file changing.
 STAMP := .version
@@ -24,8 +81,6 @@ STAMP := .version
 # Linux links musl statically: MIT licensed, unlike glibc, and runs on any distro.
 LINUX_AMD64_CC   ?= musl-gcc
 LINUX_ARM64_CC   ?= musl-gcc
-WINDOWS_AMD64_CC ?= gcc
-WINDOWS_ARM64_CC ?= clang --target=aarch64-w64-windows-gnu
 DARWIN_CC        ?= $(CC)
 DARWIN_AMD64_CC  ?= $(DARWIN_CC)
 DARWIN_ARM64_CC  ?= $(DARWIN_CC)
@@ -75,12 +130,12 @@ obj/$1/.build-configuration: FORCE
 	@printf '%s\n' $$(call shell_quote,$$($2) $$(CFLAGS) $3 $$(DEPFLAGS) -c) \
 		$$(call shell_quote,$$($2) $$(CFLAGS) $3 $4) > "$$@.tmp"
 	@if cmp -s "$$@.tmp" "$$@"; then rm -f "$$@.tmp"; else mv -f "$$@.tmp" "$$@"; fi
-obj/$1/%.o: src/%.c $$(STAMP) obj/$1/.build-configuration
+obj/$1/%.o: src/%.c $$(STAMP) obj/$1/.build-configuration $$(HEADERS)
 	@mkdir -p "$$(@D)"
-	$$($2) $$(CFLAGS) $3 $$(DEPFLAGS) -c -o $$@ $$<
+	$$($2) $$(CFLAGS) $3 $$(DEPFLAGS) -c $$(OBJ_OUT)$$@ $$<
 $5: $$(SRCS:src/%.c=obj/$1/%.o) obj/$1/.build-configuration
 	@mkdir -p "$$(@D)"
-	$$($2) $$(CFLAGS) $3 $4 -o $$@ $$(filter %.o,$$^)
+	$$($2) $$(CFLAGS) $3 $4 $$(EXE_OUT)$$@ $$(filter %.o,$$^)
 -include $$(SRCS:src/%.c=obj/$1/%.d)
 endef
 
@@ -101,7 +156,7 @@ FORCE:
 man: $(MAN1)
 
 $(MANGEN): gen/man.c src/cli.c src/cli.h
-	$(HOSTCC) $(CFLAGS) -o $@ gen/man.c src/cli.c
+	$(HOSTCC) $(CFLAGS) $(EXE_OUT)$@ gen/man.c src/cli.c
 
 $(MAN1): $(MANGEN)
 	mkdir -p "man"
@@ -149,8 +204,8 @@ $(eval $(call release,linux-amd64,LINUX_AMD64_CC,,-static -s,))
 $(eval $(call release,linux-arm64,LINUX_ARM64_CC,,-static -s,))
 $(eval $(call release,darwin-amd64,DARWIN_AMD64_CC,-mmacosx-version-min=11.0,,))
 $(eval $(call release,darwin-arm64,DARWIN_ARM64_CC,-mmacosx-version-min=11.0,,))
-$(eval $(call release,windows-amd64,WINDOWS_AMD64_CC,,-static -s,.exe))
-$(eval $(call release,windows-arm64,WINDOWS_ARM64_CC,,-static -s,.exe))
+$(eval $(call release,windows-amd64,WINDOWS_AMD64_CC,$(WINDOWS_CFLAGS),$(WINDOWS_LDFLAGS),.exe))
+$(eval $(call release,windows-arm64,WINDOWS_ARM64_CC,$(WINDOWS_CFLAGS),$(WINDOWS_LDFLAGS),.exe))
 $(eval $(call release,freebsd-amd64,FREEBSD_AMD64_CC,,-static -s,))
 $(eval $(call release,freebsd-arm64,FREEBSD_ARM64_CC,,-static -s,,local-only))
 

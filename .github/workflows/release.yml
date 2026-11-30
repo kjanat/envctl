@@ -1,22 +1,40 @@
 name: release
+run-name: ${{ github.event_name == 'push' && 'Release' || 'Dry run' }} ${{ inputs.version || (github.event_name == 'pull_request' && format('v0.0.0-pr.{0}',
+  github.event.number)) || github.ref_name }}
 on:
   push: { tags: ["v*.*.*"] }
-  # A dry run of the whole release from the chosen ref: it builds, checks, and
-  # packages everything, pushes the image to a registry inside the job, and
-  # publishes, signs, and attests nothing.
+  # A dry run of the whole release: it builds, checks, and packages everything,
+  # pushes the image to a registry inside the job, and publishes, signs, and
+  # attests nothing. Pull requests that change the release run one too.
   workflow_dispatch:
     inputs:
       version:
         description: Version, e.g. v0.9.0
         type: string
         required: true
+  pull_request:
+    branches: [master]
+    paths:
+      - Makefile
+      - src/**
+      - tests/**
+      - .tool-versions
+      - .github/*.mjs
+      - .github/*.sh
+      - .github/workflows/release.yml
+      - .github/workflows/docker.yml
 permissions: { contents: read }
+# A new push to a pull request replaces its running dry run; releases never wait on each other.
+concurrency:
+  group: release-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 defaults: { run: { shell: bash } }
 jobs:
   build:
     name: ${{ matrix.target }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
+    cancel-timeout-minutes: 1
     strategy:
       fail-fast: false # pretty-yaml-ignore
       matrix:
@@ -26,25 +44,18 @@ jobs:
           - { target: linux-amd64,   runner: ubuntu-26.04,     apt: musl-tools }
           - { target: linux-arm64,   runner: ubuntu-26.04-arm, apt: musl-tools }
           - { target: windows-amd64, runner: windows-latest                    }
-          # The ARM64 image's LLVM targets MSVC, and GCC targets Windows on ARM only from GCC 15,
-          # so clang comes from the MSYS2 the image ships in C:\msys64.
-          # MSYSTEM picks its CLANGARM64 tools, CHERE_INVOKING keeps the login shell in the workspace,
-          # and MSYS2_PATH_TYPE keeps Windows' PATH, for node.
-          - target: windows-arm64
-            runner: windows-11-arm
-            MSYSTEM: CLANGARM64
-            CHERE_INVOKING: "1"
-            MSYS2_PATH_TYPE: inherit
-            pacman: make diffutils mingw-w64-clang-aarch64-clang
+          - { target: windows-arm64, runner: windows-11-arm                    }
+          # FreeBSD runs in a VM on Linux, with what pkg installs: its make is not GNU make.
+          - { target: freebsd-amd64, runner: ubuntu-26.04, freebsd: "13.5", pkg: gmake bash node24, gnumake: gmake }
     # Every matrix key becomes an environment variable. Windows ignores case in their names,
-    # so a key named os or shell would replace OS or SHELL. The MSYS2 keys above are the ones meant to.
+    # so a key named os or shell would replace OS or SHELL.
     env:
       ${{ insert }}: ${{ matrix }}
-      VERSION: &version ${{ inputs.version || github.ref_name }}
+      # A pull request's dry run is a prerelease, so it moves no image tags.
+      VERSION: &version ${{ inputs.version || (github.event_name == 'pull_request' && format('v0.0.0-pr.{0}', github.event.number)) || github.ref_name }}
       COMPLETIONS_SHELLS: bash # zsh and fish completions are checked in CI.
-    defaults:
-      run:
-        shell: ${{ case(matrix.MSYSTEM != '', 'C:\\msys64\\usr\\bin\\bash.exe -leo pipefail {0}', 'bash') }}
+    # FreeBSD's steps run inside its VM.
+    defaults: { run: { shell: "${{ matrix.freebsd && 'freebsd {0}' || 'bash' }}" } }
     steps:
       - &CO
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -57,13 +68,29 @@ jobs:
           - name: Install ${{ matrix.brew }}
             if: matrix.brew != ''
             run: brew install ${{ matrix.brew }}
-          - name: Install ${{ matrix.pacman }}
-            if: matrix.pacman != ''
-            run: pacman -Sy --noconfirm --needed ${{ matrix.pacman }}
-        # Builds dist/envctl-<target>, checks its architecture and version, records
-        # its toolchain, and runs the suite on the file the upload below ships.
-      - name: Build and test envctl-${{ matrix.target }}
-        run: make check-dist-${{ matrix.target }}
+      - name: Keep temporary files on the D drive
+        if: runner.os == 'Windows'
+        run: |
+          tmp="$(cygpath -u "${RUNNER_TEMP}")"
+          [[ -d /d ]] && tmp=/d/tmp && mkdir -p "${tmp}"
+          echo "TMPDIR=${tmp}" | tee -a "${GITHUB_ENV}"
+      - name: Start FreeBSD ${{ matrix.freebsd }}
+        if: matrix.freebsd != ''
+        uses: vmactions/freebsd-vm@811efaaac0668df8bfb8308c3ec997b5ab50037b # v1.6.0
+        with:
+          release: ${{ matrix.freebsd }}
+          envs: VERSION COMPLETIONS_SHELLS
+          prepare: pkg install -y ${{ matrix.pkg }}
+          cache-after-prepare: true # Lets later runs skip the package downloads.
+          debug-on-error: ${{ vars.DEBUG_ON_ERROR }} # Get a VNC link into a failed VM.
+      - name: Build envctl-${{ matrix.target }}
+        timeout-minutes: 10
+        run: ${{ matrix.gnumake || 'make' }} dist-${{ matrix.target }}
+        # Checks its architecture and version, records its toolchain, and runs
+        # the suite on the file the upload below ships.
+      - name: Test envctl-${{ matrix.target }}
+        timeout-minutes: 10
+        run: ${{ matrix.gnumake || 'make' }} check-dist-${{ matrix.target }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           if-no-files-found: error
@@ -72,15 +99,12 @@ jobs:
             dist/envctl-${{ matrix.target }}*
             dist/build-info-*.txt
 
-  build-freebsd:
-    uses: $/.github/workflows/freebsd.yml
-    with: { version: *version }
-
   publish:
     name: publish
-    needs: [build, build-freebsd]
+    needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    cancel-timeout-minutes: 1
     permissions: { contents: write, id-token: write, attestations: write }
     env: { VERSION: *version }
     steps:

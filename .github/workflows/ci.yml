@@ -5,9 +5,10 @@ defaults: { run: { shell: bash } }
 env: { RUNNER_SOURCE: make }
 jobs:
   build:
-    name: ${{ matrix.runner }}
+    name: ${{ matrix.freebsd && format('FreeBSD {0}', matrix.freebsd) || matrix.runner }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
+    cancel-timeout-minutes: 1
     strategy:
       fail-fast: false
       # Each runner, the release target it builds, and what it installs first.
@@ -18,7 +19,11 @@ jobs:
           - { runner: macos-26,       target: darwin-arm64,  brew: fish bash          }
           - { runner: ubuntu-26.04,   target: linux-amd64,   apt: zsh fish musl-tools }
           - { runner: windows-latest, target: windows-amd64, shells: bash             }
+          # FreeBSD runs in a VM on Linux, with what pkg installs; its make is not GNU make.
+          - { runner: ubuntu-26.04, target: freebsd-amd64, freebsd: "13.5", pkg: gmake bash zsh fish node24, gnumake: gmake }
     env: { COMPLETIONS_SHELLS: "${{ matrix.shells || 'bash zsh fish' }}" }
+    # FreeBSD's steps run inside its VM.
+    defaults: { run: { shell: "${{ matrix.freebsd && 'freebsd {0}' || 'bash' }}" } }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - parallel:
@@ -29,12 +34,51 @@ jobs:
           - name: Install ${{ matrix.brew }}
             if: matrix.brew != '' # bash 3.2 ships with macOS and cannot run tests/completions.sh.
             run: brew untap aws/tap && brew install ${{ matrix.brew }}
+      - name: Keep temporary files on the D drive
+        if: runner.os == 'Windows'
+        run: |
+          tmp="$(cygpath -u "${RUNNER_TEMP}")"
+          [[ -d /d ]] && tmp=/d/tmp && mkdir -p "${tmp}"
+          echo "TMPDIR=${tmp}" | tee -a "${GITHUB_ENV}"
+      - name: Start FreeBSD ${{ matrix.freebsd }}
+        if: matrix.freebsd != ''
+        uses: vmactions/freebsd-vm@811efaaac0668df8bfb8308c3ec997b5ab50037b # v1.6.0
+        with:
+          release: ${{ matrix.freebsd }}
+          envs: COMPLETIONS_SHELLS
+          prepare: pkg install -y ${{ matrix.pkg }}
+          cache-after-prepare: true # Lets later runs skip the package downloads.
+          debug-on-error: ${{ vars.DEBUG_ON_ERROR }} # Get a VNC link into a failed VM.
+      - run: run -s make:all
+        if: matrix.freebsd == ''
+        timeout-minutes: 10
       - run: run -s make:test
+        if: matrix.freebsd == ''
+        timeout-minutes: 10
         # make, not run: runner/run can't see targets created by $(eval)
-      - name: Build and test the ${{ matrix.target }} release binary
-        run: make ${{ format('check-dist-{0}', matrix.target) }}
+      - name: Build the ${{ matrix.target }} release binary
+        timeout-minutes: 10
+        run: ${{ matrix.gnumake || 'make' }} dist-${{ matrix.target }}
+      - name: Test the ${{ matrix.target }} release binary
+        timeout-minutes: 10
+        run: ${{ matrix.gnumake || 'make' }} check-dist-${{ matrix.target }}
+      - name: Build the ${{ matrix.target }} release binary with cl
+        if: &windows runner.os == 'Windows'
+        timeout-minutes: 10
+        shell: pwsh
+        run: &cl |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" && make ${env:MAKE_GOAL} WINDOWS_TOOLCHAIN=cl"
+          exit $LASTEXITCODE
+        env: { MAKE_GOAL: "dist-${{ matrix.target }}" }
+      - name: Test the ${{ matrix.target }} release binary built with cl
+        if: *windows
+        timeout-minutes: 10
+        shell: pwsh
+        run: *cl
+        env: { MAKE_GOAL: "check-dist-${{ matrix.target }}" }
       - name: Test changes to the compiler and build flags
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && matrix.freebsd == ''
         run: bash tests/build-configuration.sh
       - name: Check macOS deployment target
         if: runner.os == 'macOS'
@@ -54,6 +98,7 @@ jobs:
     name: install (${{ matrix.runner }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 10
+    cancel-timeout-minutes: 1
     strategy: { fail-fast: false, matrix: { runner: [macos-26, ubuntu-26.04, windows-latest] } }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -80,12 +125,10 @@ jobs:
           ENVCTL_FROM_SOURCE=1 ENVCTL_INSTALL_DIR="${RUNNER_TEMP}/source" sh install.sh
           test "$("${RUNNER_TEMP}/source/envctl" --version)" = '${{ steps.downloaded.outputs.version }}'
 
-  freebsd:
-    uses: $/.github/workflows/freebsd.yml
-
   actionlint:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    cancel-timeout-minutes: 1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: kjanat/actionlint@220b76cfa568e00ed8b3c476898f849a722b88e2 # v1.17.1
