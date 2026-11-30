@@ -8,6 +8,7 @@ jobs:
     name: batch (${{ matrix.sanitizer }})
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    cancel-timeout-minutes: 1
     strategy: { fail-fast: false, matrix: { sanitizer: [address, undefined] } }
     steps:
       - uses: google/clusterfuzzlite/actions/build_fuzzers@884713a6c30a92e5e8544c39945cd7cb630abcd1 # v1
@@ -22,6 +23,7 @@ jobs:
     needs: batch
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    cancel-timeout-minutes: 1
     steps:
       - uses: google/clusterfuzzlite/actions/build_fuzzers@884713a6c30a92e5e8544c39945cd7cb630abcd1 # v1
         with: { language: c }

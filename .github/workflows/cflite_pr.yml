@@ -8,6 +8,7 @@ jobs:
     name: fuzz (${{ matrix.sanitizer }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    cancel-timeout-minutes: 1
     concurrency: { group: "${{ github.workflow }}-${{ matrix.sanitizer }}-${{ github.ref }}", cancel-in-progress: true }
     strategy: { fail-fast: false, matrix: { sanitizer: [address, undefined] } }
     steps:

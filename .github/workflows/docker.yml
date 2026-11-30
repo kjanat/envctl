@@ -29,6 +29,7 @@ jobs:
     name: image
     runs-on: ubuntu-26.04
     timeout-minutes: 15
+    cancel-timeout-minutes: 1
     permissions: { contents: read, packages: write, id-token: write, attestations: write }
     # One publication at a time, so an older release cannot move `latest` back
     # after a newer one; a run waits for the one before it. Dry runs don't wait.

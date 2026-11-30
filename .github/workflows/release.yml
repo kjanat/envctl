@@ -33,6 +33,7 @@ jobs:
     name: ${{ matrix.target }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
+    cancel-timeout-minutes: 1
     strategy:
       fail-fast: false # pretty-yaml-ignore
       matrix:
@@ -89,6 +90,7 @@ jobs:
     needs: [build, build-freebsd]
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    cancel-timeout-minutes: 1
     permissions: { contents: write, id-token: write, attestations: write }
     env: { VERSION: *version }
     steps:
