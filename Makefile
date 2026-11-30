@@ -24,13 +24,34 @@ STAMP := .version
 # Linux links musl statically: MIT licensed, unlike glibc, and runs on any distro.
 LINUX_AMD64_CC   ?= musl-gcc
 LINUX_ARM64_CC   ?= musl-gcc
-WINDOWS_AMD64_CC ?= gcc
-WINDOWS_ARM64_CC ?= clang --target=aarch64-w64-windows-gnu
 DARWIN_CC        ?= $(CC)
 DARWIN_AMD64_CC  ?= $(DARWIN_CC)
 DARWIN_ARM64_CC  ?= $(DARWIN_CC)
 FREEBSD_AMD64_CC ?= $(CC)
 FREEBSD_ARM64_CC ?= $(CC)
+
+# Windows builds use Microsoft's toolchain when the clang on PATH targets it:
+# clang with Visual Studio's headers, libraries, and linker, and the static C
+# runtime. Otherwise they use MinGW-w64. WINDOWS_TOOLCHAIN=msvc|mingw picks one.
+ifeq ($(OS),Windows_NT)
+WINDOWS_TOOLCHAIN ?= $(if $(findstring -windows-msvc,$(shell clang -dumpmachine 2>/dev/null)),msvc,mingw)
+endif
+ifeq ($(WINDOWS_TOOLCHAIN),msvc)
+WINDOWS_AMD64_CC ?= clang --target=x86_64-pc-windows-msvc
+WINDOWS_ARM64_CC ?= clang --target=aarch64-pc-windows-msvc
+WINDOWS_CFLAGS   := -fms-runtime-lib=static
+WINDOWS_LDFLAGS  :=
+# The CRT marks standard and POSIX names deprecated in favour of its own.
+override CFLAGS  += -D_CRT_SECURE_NO_WARNINGS -D_CRT_NONSTDC_NO_DEPRECATE
+ifeq ($(origin CC),default)
+CC := clang
+endif
+else
+WINDOWS_AMD64_CC ?= gcc
+WINDOWS_ARM64_CC ?= clang --target=aarch64-w64-windows-gnu
+WINDOWS_CFLAGS   :=
+WINDOWS_LDFLAGS  := -static -s
+endif
 
 ifeq ($(OS),Windows_NT)
 EXE := .exe
@@ -149,8 +170,8 @@ $(eval $(call release,linux-amd64,LINUX_AMD64_CC,,-static -s,))
 $(eval $(call release,linux-arm64,LINUX_ARM64_CC,,-static -s,))
 $(eval $(call release,darwin-amd64,DARWIN_AMD64_CC,-mmacosx-version-min=11.0,,))
 $(eval $(call release,darwin-arm64,DARWIN_ARM64_CC,-mmacosx-version-min=11.0,,))
-$(eval $(call release,windows-amd64,WINDOWS_AMD64_CC,,-static -s,.exe))
-$(eval $(call release,windows-arm64,WINDOWS_ARM64_CC,,-static -s,.exe))
+$(eval $(call release,windows-amd64,WINDOWS_AMD64_CC,$(WINDOWS_CFLAGS),$(WINDOWS_LDFLAGS),.exe))
+$(eval $(call release,windows-arm64,WINDOWS_ARM64_CC,$(WINDOWS_CFLAGS),$(WINDOWS_LDFLAGS),.exe))
 $(eval $(call release,freebsd-amd64,FREEBSD_AMD64_CC,,-static -s,))
 $(eval $(call release,freebsd-arm64,FREEBSD_ARM64_CC,,-static -s,,local-only))
 

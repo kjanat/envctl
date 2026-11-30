@@ -91,14 +91,27 @@ case "${os}" in
 		} >>"${out}"
 		;;
 	windows)
-		mingw="$(printf '#include <_mingw.h>\n__MINGW64_VERSION_STR\n' | "${cc[@]}" -E -P -x c -)"
-		mingw="${mingw##*$'\n'}"
-		mingw="${mingw//[\"$'\r' ]/}"
-		{
-			echo "libc=mingw-w64 runtime"
-			echo "libc_version=${mingw}"
-			echo "libc_purl=pkg:generic/mingw-w64@${mingw}"
-		} >>"${out}"
+		# _MSC_FULL_VER is the Visual C++ toolset whose static runtime is linked
+		probe="$(printf '#ifdef _MSC_FULL_VER\nmsvc _MSC_FULL_VER\n#else\n#include <_mingw.h>\nmingw __MINGW64_VERSION_STR\n#endif\n' \
+			| "${cc[@]}" -E -P -x c -)"
+		probe="${probe##*$'\n'}"
+		probe="${probe//[\"$'\r']/}"
+		read -r runtime version <<<"${probe}"
+		version="${version// /}"
+		if [[ "${runtime}" == msvc ]]; then
+			version="${version:0:2}.${version:2:2}.${version:4}"
+			{
+				echo "libc=Microsoft C runtime"
+				echo "libc_version=${version}"
+				echo "libc_purl=pkg:generic/msvc-runtime@${version}"
+			} >>"${out}"
+		else
+			{
+				echo "libc=mingw-w64 runtime"
+				echo "libc_version=${version}"
+				echo "libc_purl=pkg:generic/mingw-w64@${version}"
+			} >>"${out}"
+		fi
 		;;
 	darwin) ;; # libSystem is linked dynamically and ships with macOS
 	*)

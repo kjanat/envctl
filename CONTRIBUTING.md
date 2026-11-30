@@ -139,7 +139,9 @@ rshellcheck tests/*.sh install.sh # https://github.com/kjanat/shellcheck-rs
 Every build goes through one Makefile recipe that compiles into `obj/<name>/`.
 The release targets add their own compiler and flags: musl on Linux (`musl-gcc`,
 from `musl-tools` on Debian and Ubuntu), static linking on Windows and FreeBSD,
-and macOS 11 as the minimum. `make check-dist-<target>` builds
+and macOS 11 as the minimum. On Windows, a `clang` on `PATH` that targets MSVC
+builds with Visual Studio's toolchain; otherwise MinGW-w64 does.
+`WINDOWS_TOOLCHAIN=msvc` or `mingw` picks one. `make check-dist-<target>` builds
 `dist/envctl-<target>`, checks its architecture and version, records its
 toolchain for the SBOM, and runs the suite on that file:
 
@@ -148,7 +150,8 @@ make check-dist-linux-amd64
 ```
 
 CI runs `make test` and `check-dist-<target>` on Linux, macOS, and Windows, and
-each release job runs `check-dist-<target>` on the file it uploads.
+each release job runs `check-dist-<target>` on the file it uploads. A pull
+request that changes the build or release runs the whole release as a dry run.
 
 The setup action has separate tests: `node --test tests/*.test.mjs`. CI also
 installs a published release through the action and checks that later steps can
@@ -191,8 +194,7 @@ empty body fails the release job rather than shipping a bare commit list.
 
 The workflow appends the build attestation link and a verification command to
 the release notes. Each binary's architecture and embedded version are checked
-before upload. Windows ARM64 builds use the MSYS2 CLANGARM64 toolchain; a runner
-with an ARM64 CPU can still have an x64 compiler on its default `PATH`.
+before upload.
 
 The release then publishes the container image with `docker.yml`. To rebuild an
 existing release's image, run `docker.yml` with its tag and `publish` ticked. A
