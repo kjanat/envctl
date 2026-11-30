@@ -156,13 +156,15 @@ jobs:
             printf '\nThe SPDX SBOM, envctl.spdx.json, is attested for the same binaries:\n\n'
             printf '%s\n' '```sh' 'gh attestation verify ./envctl-linux-amd64 --owner kjanat --predicate-type https://spdx.dev/Document/v2.3' '```'
           } >> "${RUNNER_TEMP}/notes.md"
-      # A dry run lists the files it would release.
+      # A dry run lists the files it would release and stops before writing.
       - name: Publish GitHub Release
         env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}", BINARIES: "${{ steps.release-files.outputs.binaries }}" }
         run: |
           mapfile -t files <<< "${BINARIES}"
           files+=(dist/SHA256SUMS dist/envctl.spdx.json)
           ls -l "${files[@]}"
+          # Reads the latest release, so a dry run checks gh's token and repository.
+          gh release view --json tagName,isDraft
           [[ "${GITHUB_EVENT_NAME}" == push ]] || exit 0
           # gh creates a draft, uploads, then publishes. A rerun finishes a draft that
           # an upload failure left; a published release is immutable and stays as it is.
