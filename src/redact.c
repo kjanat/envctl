@@ -1838,7 +1838,9 @@ static size_t shell_word_end(const char *in, size_t n, size_t i, char enclosing)
 	 * `|`, `;`, and `&` there are literal. */
 	while (enclosing && i < n && in[i] != enclosing && !isspace((unsigned char)in[i])) {
 		size_t expression = in[i] == '$' ? actions_expression_span(in + i, n - i) : 0;
-		i += expression ? expression : in[i] == '\\' && enclosing == '"' && i + 1 < n ? 2 : 1;
+		int escaped = in[i] == '\\' && i + 1 < n &&
+		              (enclosing == '"' || in[i + 1] == ' ' || in[i + 1] == '\t');
+		i += expression ? expression : escaped ? 2 : 1;
 	}
 	if (enclosing) {
 		if (i == n || in[i] != enclosing)
@@ -2192,7 +2194,9 @@ static void mask_tokens(const char *in, size_t inlen, char **out, size_t *outcap
 			char *tail;
 			size_t assignment_end = te;
 			const char *fragment = memchr(in + s, '#', te - s);
-			if (fragment && mem_find(in + s, (size_t)(fragment - (in + s)), "://"))
+			/* A URL's plain `#anchor` is not part of the last query value. */
+			if (fragment && mem_find(in + s, (size_t)(fragment - (in + s)), "://") &&
+			    !memchr(fragment, '=', (size_t)(in + te - fragment)))
 				assignment_end = (size_t)(fragment - in);
 			size_t tail_value_start = assign_split(in + s, assignment_end - s, &tail);
 			if (tail) {
