@@ -91,15 +91,14 @@ case "${os}" in
 		} >>"${out}"
 		;;
 	windows)
-		# _MSC_FULL_VER is the Visual C++ toolset whose static runtime is linked
-		probe="$(printf '#ifdef _MSC_FULL_VER\nmsvc _MSC_FULL_VER\n#else\n#include <_mingw.h>\nmingw __MINGW64_VERSION_STR\n#endif\n' \
+		# crtversion.h belongs to the Visual C++ toolset whose static runtime is linked
+		probe="$(printf '#ifdef _MSC_VER\n#include <crtversion.h>\nmsvc _VC_CRT_MAJOR_VERSION._VC_CRT_MINOR_VERSION._VC_CRT_BUILD_VERSION\n#else\n#include <_mingw.h>\nmingw __MINGW64_VERSION_STR\n#endif\n' \
 			| "${cc[@]}" -E -P -x c -)"
 		probe="${probe##*$'\n'}"
 		probe="${probe//[\"$'\r']/}"
 		read -r runtime version <<<"${probe}"
 		version="${version// /}"
 		if [[ "${runtime}" == msvc ]]; then
-			version="${version:0:2}.${version:2:2}.${version:4}"
 			{
 				echo "libc=Microsoft C runtime"
 				echo "libc_version=${version}"
