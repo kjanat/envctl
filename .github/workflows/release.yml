@@ -101,18 +101,26 @@ jobs:
         uses: kjanat/mise-action@ba8cdde9e7e3d26d190654d59b29bfeef2fb285c # v6
         with: { install_args: "pypi:spdx-tools github:kjanat/runner" }
       - name: Checksums and SBOM
-        run: run -s checksums sbom
+        id: release-files
+        run: |
+          run -s checksums sbom
+          binaries="$(make --no-print-directory -s release-binaries)"
+          {
+            echo 'binaries<<EOF'
+            while IFS= read -r binary; do printf 'dist/%s\n' "${binary}"; done <<< "${binaries}"
+            echo 'EOF'
+          } >> "${GITHUB_OUTPUT}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with: { if-no-files-found: error, name: release, path: dist/, overwrite: true }
       - name: Attest build provenance
         if: *release
         id: attest
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
-        with: { subject-path: dist/envctl-* }
+        with: { subject-checksums: dist/SHA256SUMS }
       - name: Attest SBOM
         if: *release
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
-        with: { subject-path: dist/envctl-*, sbom-path: dist/envctl.spdx.json }
+        with: { subject-checksums: dist/SHA256SUMS, sbom-path: dist/envctl.spdx.json }
       - name: Add provenance verification to release notes
         if: *release
         env: { ATTESTATION_URL: "${{ steps.attest.outputs.attestation-url }}" }
@@ -129,14 +137,13 @@ jobs:
         if: *release
         uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3
         with:
-          working_directory: dist
           body_path: ${{ runner.temp }}/notes.md
           generate_release_notes: true
           fail_on_unmatched_files: true
           files: |
-            envctl-*
-            SHA256SUMS
-            envctl.spdx.json
+            ${{ steps.release-files.outputs.binaries }}
+            dist/SHA256SUMS
+            dist/envctl.spdx.json
 
   docker:
     needs: publish

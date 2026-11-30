@@ -58,7 +58,7 @@ NPROCS := $(shell getconf _NPROCESSORS_ONLN 2>/dev/null || getconf NPROCESSORS_O
 MAKEFLAGS += -j$(NPROCS)
 
 .PHONY: all clean install fmt format test man FORCE
-.PHONY: checksums sbom
+.PHONY: release-binaries check-release-binaries checksums sbom
 
 all: $(BIN)
 
@@ -125,9 +125,10 @@ test: $(BIN) $(MANGEN)
 #   make check-dist-<target>  then checks that file's architecture and version,
 #                             records its toolchain, and runs the suite on it
 # CI and the release workflow run check-dist-<target> on the target's runner.
-# $(call release,target,compiler variable,compile flags,link flags,suffix)
+# $(call release,target,compiler variable,compile flags,link flags,suffix,local-only)
 define release
 $(call build,$1,$2,$3,$4,$(DIST)/envctl-$1$5)
+$(if $6,,RELEASE_BINARIES += envctl-$1$5)
 .PHONY: dist-$1 check-dist-$1
 dist-$1: $(DIST)/envctl-$1$5
 check-dist-$1: dist-$1
@@ -143,10 +144,18 @@ $(eval $(call release,darwin-arm64,DARWIN_ARM64_CC,-mmacosx-version-min=11.0,,))
 $(eval $(call release,windows-amd64,WINDOWS_AMD64_CC,,-static -s,.exe))
 $(eval $(call release,windows-arm64,WINDOWS_ARM64_CC,,-static -s,.exe))
 $(eval $(call release,freebsd-amd64,FREEBSD_AMD64_CC,,-static -s,))
-$(eval $(call release,freebsd-arm64,FREEBSD_ARM64_CC,,-static -s,))
+$(eval $(call release,freebsd-arm64,FREEBSD_ARM64_CC,,-static -s,,local-only))
 
-checksums:
-	@cd "$(DIST)" && sha256sum envctl-* > SHA256SUMS && cat SHA256SUMS
+RELEASE_BINARIES := $(sort $(RELEASE_BINARIES))
+
+release-binaries:
+	@printf '%s\n' $(RELEASE_BINARIES)
+
+check-release-binaries:
+	@node .github/release-binaries.mjs "$(DIST)" $(RELEASE_BINARIES)
+
+checksums: check-release-binaries
+	@cd "$(DIST)" && sha256sum $(RELEASE_BINARIES) > SHA256SUMS && cat SHA256SUMS
 
 # Writes the release SBOM and has pyspdxtools (spdx-tools) check it against SPDX 2.3.
 sbom:

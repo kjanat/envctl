@@ -93,9 +93,14 @@ test("the same inputs give the same document", () => {
 test("a rebuilt binary at the same tag and commit gets a new namespace", () => {
 	const rebuilt = {
 		...source,
-		files: [{ name: "envctl-linux-amd64", bytes: Buffer.from("rebuilt") }, source.files[0]],
+		files: [source.files[0], { ...source.files[1], bytes: Buffer.from("rebuilt") }],
 	};
 	assert.notEqual(spdxDocument(rebuilt).documentNamespace, spdxDocument(source).documentNamespace);
+});
+
+test("duplicate release binary names are rejected", () => {
+	const files = [...source.files, source.files[0]];
+	assert.throws(() => spdxDocument({ ...source, files }), /Duplicate release binary: envctl-windows-amd64\.exe/);
 });
 
 test("SemVer prerelease and build tags are accepted", () => {
