@@ -6,3 +6,4 @@ nodejs                  24
 npm                     12
 npm:renovate            45
 npm:tsrs                latest
+pypi:spdx-tools         latest
