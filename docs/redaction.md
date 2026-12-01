@@ -175,8 +175,9 @@ The positional names the env file supplying literal values, defaulting to
 `./.env` when it exists. Every maskable value in that file is matched in both
 its stored and decoded forms, together with its base64, URL-encoded, and
 JSON-escaped forms. This also covers disabled assignments. The value-shape
-heuristics then run over the rest of the text, and entropy applies only on lines
-carrying a key name, or on every line under `--paranoid`.
+heuristics then run over the rest of the text. Entropy applies to every token
+without a key, such as a bare token line or a 40-hex commit id in prose. A keyed
+value meets it under a suspicious key name, or under any key with `--paranoid`.
 
 An assignment parses with or without spaces around its separator, so
 `.aws/credentials` and other INI files that write `key = value` are covered, and

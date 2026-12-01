@@ -1238,6 +1238,12 @@ int should_mask_token(const char *s, size_t n) {
 	       (paranoid && !assignment_shaped(s, n) && entropy_secret(s, n));
 }
 
+static int keyless_token_has_secret_shape_or_entropy(const char *s, size_t n) {
+	if (n < TOKEN_MIN)
+		return 0;
+	return token_shape_secret(s, n) || (!assignment_shaped(s, n) && entropy_secret(s, n));
+}
+
 int want_redact(RedactWhen when) {
 	switch (when) {
 	case WHEN_NEVER:
@@ -2188,12 +2194,11 @@ static void mask_tokens(const char *in, size_t inlen, char **out, size_t *outcap
 		if (!hit && !trivial_kv) {
 			ms = s;
 			/* A key that has already declined this value settles it. Falling
-			 * through to the keyless floor would let --paranoid mask a value
+			 * through to the keyless floor would let entropy mask a value
 			 * that GIT_COMMIT or SSH_AUTH_SOCK had just spared. */
-			hit =
-			    te > s &&
-			    ((keyed ? token_shape_secret(in + s, te - s) : should_mask_token(in + s, te - s)) ||
-				 (scheme && authz_run(in + s, te - s, scheme)));
+			hit = te > s && ((keyed ? token_shape_secret(in + s, te - s)
+			                        : keyless_token_has_secret_shape_or_entropy(in + s, te - s)) ||
+			                 (scheme && authz_run(in + s, te - s, scheme)));
 		}
 		if (!hit && !key && te > s) {
 			char *tail;
