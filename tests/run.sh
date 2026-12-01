@@ -366,6 +366,15 @@ run_case() {
 				) <.stdin-fifo >.stdout-fifo 2>.stderr &
 				producer=$!
 				exec 3>.stdin-fifo
+				printf '%s\n' "${first}" >&3 || true
+				exec 4<.stdout-fifo
+				first_out=
+				if IFS= read -r -t 30 first_out <&4; then
+					printf '%s\n' "${first_out}"
+				else
+					printf '%s' "${first_out}"
+				fi >.stdout
+				exec 4<&-
 				(
 					sleeper=
 					trap '
@@ -390,8 +399,6 @@ run_case() {
 					fi
 				) 3>&- &
 				watchdog=$!
-				printf '%s\n' "${first}" >&3 || true
-				head -n 1 <.stdout-fifo >.stdout || true
 				printf '%s\n' "${second}" >&3 2>/dev/null || true
 				wait "${producer}"
 				producer_rc=$?
