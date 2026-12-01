@@ -62,21 +62,18 @@ jobs:
       - name: Test the ${{ matrix.target }} release binary
         timeout-minutes: 10
         run: ${{ matrix.gnumake || 'make' }} check-dist-${{ matrix.target }}
-      - name: Build the ${{ matrix.target }} release binary with cl
+      - uses: kjanat/actions-shells@c76f860357b0960cb5643c5165725935f4d2b241 # v0.3.0
         if: &windows runner.os == 'Windows'
+      - name: Build the ${{ matrix.target }} release binary with cl
+        if: *windows
         timeout-minutes: 10
-        shell: pwsh
-        run: &cl |
-          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
-          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" && make ${env:MAKE_GOAL} WINDOWS_TOOLCHAIN=cl"
-          exit $LASTEXITCODE
-        env: { MAKE_GOAL: "dist-${{ matrix.target }}" }
+        shell: actions-shell msvc {0}
+        run: make dist-${{ matrix.target }} WINDOWS_TOOLCHAIN=cl
       - name: Test the ${{ matrix.target }} release binary built with cl
         if: *windows
         timeout-minutes: 10
-        shell: pwsh
-        run: *cl
-        env: { MAKE_GOAL: "check-dist-${{ matrix.target }}" }
+        shell: actions-shell msvc {0}
+        run: make check-dist-${{ matrix.target }} WINDOWS_TOOLCHAIN=cl
       - name: Test changes to the compiler and build flags
         if: runner.os == 'Linux' && matrix.freebsd == ''
         run: bash tests/build-configuration.sh
