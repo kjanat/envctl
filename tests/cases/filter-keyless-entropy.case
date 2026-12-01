@@ -26,6 +26,7 @@ found Vq7mKt2XbN8pZc4RwY9eLh3DsF6gJu5A:
 found Vq7mKt2XbN8pZc4RwY9eLh3DsF6gJu5A: # comment
 checked Vq7mKt2XbN8pZc4RwY9eLh3DsF6gJu5A+: valid
 checked +Vq7mKt2XbN8pZc4RwY9eLh3DsF6gJu5A: valid
+DEBUG --PostgreSQL16AdminPassword: hunter2secret
 DEBUG OAuth2S3TLSv1X509Password= hunter2secret
 DEBUG OAuth2S3TLSv1DbPassword= hunter2secret
 found Vq7mKt2XbN8pZc4RwY9eLh3DsF6gJu5A:, then continued
@@ -56,6 +57,7 @@ found <redacted>:
 found <redacted>: # comment
 checked <redacted>: valid
 checked <redacted>: valid
+DEBUG --PostgreSQL16AdminPassword: <redacted>
 DEBUG OAuth2S3TLSv1X509Password= <redacted>
 DEBUG OAuth2S3TLSv1DbPassword= <redacted>
 found <redacted>:, then continued

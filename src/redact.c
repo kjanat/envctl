@@ -2284,9 +2284,12 @@ static void mask_tokens(const char *in, size_t inlen, char **out, size_t *outcap
 			char *named_key =
 			    !key && ((e == te + 1 && in[te] == ':' && value_follows_on_line(in, inlen, e)) ||
 				         spaced_eq_follows(in, inlen, e))
-			        ? key_run(in + s, te - s)
+			        ? pending_key(in + s, te - s)
 			        : NULL;
-			int token_names_next_value = bare || named_key;
+			char *whole_word_key = named_key ? key_run(in + s, te - s) : NULL;
+			int token_names_next_value =
+			    bare || whole_word_key || (named_key && suspicious_key_name(named_key));
+			free(whole_word_key);
 			free(named_key);
 			hit = te > s && ((keyed || token_names_next_value
 			                      ? token_shape_secret(in + s, te - s)
