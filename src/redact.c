@@ -1839,7 +1839,13 @@ static int mask_json_pair(const char *in, size_t inlen, size_t *p, char **out, s
 	}
 	size_t ve = (size_t)(value_end - in);
 	int hit = ve > quote + 1 && keyed_mask(key, in + quote + 1, ve - quote - 1);
+	int digest_key = digestish_key_name(key);
 	free(key);
+	if (!hit && digest_key) {
+		buf_put(out, outcap, len, in + *p, ve + 1 - *p);
+		*p = ve + 1;
+		return 1;
+	}
 	if (!hit)
 		return 0;
 
