@@ -530,6 +530,11 @@ static int known_token_prefix(const char *b, size_t bn) {
 	    {"pypi-", 16, TB_B62 | TB_DASH | TB_UNDER},
 	    {"dop_v1_", 32, TB_B62},
 	    {"whsec_", 16, TB_B62},
+	    /* Cloudflare: 40 alphanumerics, then an 8-character hex CRC32. */
+	    {"cfk_", 40, TB_B62},
+	    {"cfut_", 40, TB_B62},
+	    {"cfat_", 40, TB_B62},
+	    {"cfast_", 40, TB_B62},
 	    {"AGE-SECRET-KEY-1", 16, TB_B62},
 	    {"AKIA", 16, TB_UPPER},
 	    {"ASIA", 16, TB_UPPER},

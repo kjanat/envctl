@@ -100,7 +100,8 @@ travel.
 
 `Authorization: Bearer` and `Basic` values, connection-string fragments
 (`;Password=`, `;Pwd=`, `sslkey=`), known token prefixes (`ghp_`, `sk_live_`,
-`AKIA`, `A3T…`, `LS0tLS1` for a base64-wrapped PEM), and JWT compact form.
+`cfut_`, `cfat_`, `AKIA`, `A3T…`, `LS0tLS1` for a base64-wrapped PEM), and JWT
+compact form.
 
 ### Deliberately left visible
 
