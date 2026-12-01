@@ -1,0 +1,27 @@
+%% args
+redact
+--no-env
+
+%% stdin
+cfat_Gd3hLp9XwT6zKq2NbV8eYs4RfM7uCa5jHk9pTw3M1a2b3c4d
+token Vq7mKt2XbN8pZc4RwY9eLh3DsF6gJu5A seen
+commit da39a3ee5e6b4b0d3255bfef95601890afd80709 deployed
+run: bash tests/build-configuration.sh
+run: vtool -show-build dist/envctl-darwin-arm64
+anchor &description-path "docs/docker-hub-description.md"
+unit run-p4064105-i150545781.scope started
+words abcdefghijklmnopqrstuvwxyzabcdef only
+caps ABCDEFGHIJKLMNOP1234567890QRSTUV only
+spdx SPDXRef-Package-manifest-linux-amd64 CONTAINS SPDXRef-File-envctl-linux-amd64
+
+%% stdout
+<redacted>
+token <redacted> seen
+commit <redacted> deployed
+run: bash tests/build-configuration.sh
+run: vtool -show-build dist/envctl-darwin-arm64
+anchor &description-path "docs/docker-hub-description.md"
+unit run-p4064105-i150545781.scope started
+words abcdefghijklmnopqrstuvwxyzabcdef only
+caps ABCDEFGHIJKLMNOP1234567890QRSTUV only
+spdx SPDXRef-Package-manifest-linux-amd64 CONTAINS SPDXRef-File-envctl-linux-amd64

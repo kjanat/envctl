@@ -28,7 +28,7 @@ nested={"db":{"password":"nested-pw-99"}}
 {"session_token":"<redacted>"}
 {"webhook_url":"<redacted>"}
 {"password":"changeme"}
-{"client_id":"<redacted>"}
+{"client_id":"1234567890-abcdefghijklmnop.apps.googleusercontent.com"}
 {"api_version":"2024-06-01"}
 {"BW_SESSION":"<redacted>"}
 export API_KEY="<redacted>"

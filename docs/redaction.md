@@ -175,9 +175,13 @@ The positional names the env file supplying literal values, defaulting to
 `./.env` when it exists. Every maskable value in that file is matched in both
 its stored and decoded forms, together with its base64, URL-encoded, and
 JSON-escaped forms. This also covers disabled assignments. The value-shape
-heuristics then run over the rest of the text. Entropy applies to every token
-without a key, such as a bare token line or a 40-hex commit id in prose. A keyed
-value meets it under a suspicious key name, or under any key with `--paranoid`.
+heuristics then run over the rest of the text. A token without a key meets the
+entropy bar when it is 32+ hex characters, such as a commit id in prose, or when
+a run of 16+ letters and digits in it mixes upper case, lower case, and digits.
+Paths, file names, and dashed identifiers such as
+`SPDXRef-File-envctl-linux-amd64` stay visible. Under `--paranoid` every keyless
+token meets the bar. A keyed value meets it under a suspicious key name, or
+under any key with `--paranoid`.
 
 An assignment parses with or without spaces around its separator, so
 `.aws/credentials` and other INI files that write `key = value` are covered, and

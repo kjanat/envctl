@@ -1238,10 +1238,34 @@ int should_mask_token(const char *s, size_t n) {
 	       (paranoid && !assignment_shaped(s, n) && entropy_secret(s, n));
 }
 
+static int keyless_token_has_long_mixed_alphanumeric_run_or_is_long_hex(const char *s, size_t n) {
+	int upper = 0, lower = 0, digit = 0, hex = 1;
+	size_t run = 0, longest_run = 0;
+	for (size_t i = 0; i < n; i++) {
+		unsigned char c = (unsigned char)s[i];
+		if (isupper(c))
+			upper = 1;
+		else if (islower(c))
+			lower = 1;
+		else if (isdigit(c))
+			digit = 1;
+		else if (c != '-' && c != '_' && c != '+' && c != '/' && c != '=')
+			return 0;
+		run = isalnum(c) ? run + 1 : 0;
+		if (run > longest_run)
+			longest_run = run;
+		if (!isxdigit(c))
+			hex = 0;
+	}
+	return (upper && lower && digit && longest_run >= 16) || (hex && n >= 32);
+}
+
 static int keyless_token_has_secret_shape_or_entropy(const char *s, size_t n) {
-	if (n < TOKEN_MIN)
-		return 0;
-	return token_shape_secret(s, n) || (!assignment_shaped(s, n) && entropy_secret(s, n));
+	if (should_mask_token(s, n))
+		return 1;
+	return n >= TOKEN_MIN && !assignment_shaped(s, n) &&
+	       keyless_token_has_long_mixed_alphanumeric_run_or_is_long_hex(s, n) &&
+	       entropy_secret(s, n);
 }
 
 int want_redact(RedactWhen when) {
