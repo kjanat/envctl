@@ -121,7 +121,7 @@ jobs:
         with: { path: dist, merge-multiple: true, pattern: envctl-* }
       # pyspdxtools checks the SBOM before anything signs it, at the version .tool-versions sets.
       - name: Install spdx-tools
-        uses: kjanat/mise-action@ba8cdde9e7e3d26d190654d59b29bfeef2fb285c # v6
+        uses: kjanat/mise-action@f60f3913dadcd73bd6bc07982ece93d705bf74bc # v6
         with: { install_args: "pypi:spdx-tools github:kjanat/runner" }
       - name: Checksums and SBOM
         id: release-files
