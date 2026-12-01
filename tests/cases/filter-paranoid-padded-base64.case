@@ -1,0 +1,14 @@
+%% args
+redact
+--no-env
+--paranoid
+
+%% stdin
+snnSSVrzHEmkZdyvvKrGiLubnUYPpyHoerBKdOcHlgs=
+blob snnSSVrzHEmkZdyvvKrGiLubnUYPpyHoerBKdOcHlgs= stored
+SECRET_KEY= hunter2secretvalue
+
+%% stdout
+<redacted>
+blob <redacted> stored
+SECRET_KEY= <redacted>

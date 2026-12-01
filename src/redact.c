@@ -1282,7 +1282,8 @@ static int keyless_token_has_random_looking_run_or_is_long_hex(const char *s, si
 }
 
 static int padded_base64_token_looks_random(const char *s, size_t n) {
-	return strict_b64_padded(s, n) && keyless_token_has_random_looking_run_or_is_long_hex(s, n);
+	return strict_b64_padded(s, n) &&
+	       (paranoid || keyless_token_has_random_looking_run_or_is_long_hex(s, n));
 }
 
 static int keyless_token_has_secret_shape_or_entropy(const char *s, size_t n) {
