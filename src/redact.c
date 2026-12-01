@@ -1238,33 +1238,61 @@ int should_mask_token(const char *s, size_t n) {
 	       (paranoid && !assignment_shaped(s, n) && entropy_secret(s, n));
 }
 
-static int keyless_token_has_long_mixed_alphanumeric_run_or_is_long_hex(const char *s, size_t n) {
-	int upper = 0, lower = 0, digit = 0, hex = 1;
-	size_t run = 0, longest_run = 0;
+static int alphanumeric_character_class(unsigned char c) {
+	if (isupper(c))
+		return 0;
+	if (islower(c))
+		return 1;
+	return 2;
+}
+
+static int alphanumeric_run_looks_random(const char *s, size_t n) {
+	int seen[3] = {0, 0, 0};
+	size_t class_changes = 0;
+	for (size_t i = 0; i < n; i++) {
+		int cls = alphanumeric_character_class((unsigned char)s[i]);
+		seen[cls] = 1;
+		if (i > 0 && cls != alphanumeric_character_class((unsigned char)s[i - 1]))
+			class_changes++;
+	}
+	return n >= 16 && seen[0] && seen[1] && seen[2] && class_changes * 4 >= n;
+}
+
+static int keyless_token_has_random_looking_run_or_is_long_hex(const char *s, size_t n) {
+	int hex = 1;
 	for (size_t i = 0; i < n; i++) {
 		unsigned char c = (unsigned char)s[i];
-		if (isupper(c))
-			upper = 1;
-		else if (islower(c))
-			lower = 1;
-		else if (isdigit(c))
-			digit = 1;
-		else if (c != '-' && c != '_' && c != '+' && c != '/' && c != '=')
+		if (!isalnum(c) && c != '-' && c != '_' && c != '+' && c != '/' && c != '=')
 			return 0;
-		run = isalnum(c) ? run + 1 : 0;
-		if (run > longest_run)
-			longest_run = run;
 		if (!isxdigit(c))
 			hex = 0;
 	}
-	return (upper && lower && digit && longest_run >= 16) || (hex && n >= 32);
+	if (hex && n >= 32)
+		return 1;
+	for (size_t i = 0; i < n;) {
+		while (i < n && !isalnum((unsigned char)s[i]))
+			i++;
+		size_t start = i;
+		while (i < n && isalnum((unsigned char)s[i]))
+			i++;
+		if (alphanumeric_run_looks_random(s + start, i - start))
+			return 1;
+	}
+	return 0;
+}
+
+static int padded_base64_token_looks_random(const char *s, size_t n) {
+	return strict_b64_padded(s, n) && keyless_token_has_random_looking_run_or_is_long_hex(s, n);
 }
 
 static int keyless_token_has_secret_shape_or_entropy(const char *s, size_t n) {
-	if (should_mask_token(s, n))
+	if (n < TOKEN_MIN)
+		return 0;
+	if (token_shape_secret(s, n))
 		return 1;
-	return n >= TOKEN_MIN && !assignment_shaped(s, n) &&
-	       keyless_token_has_long_mixed_alphanumeric_run_or_is_long_hex(s, n) &&
+	if (assignment_shaped(s, n) && !padded_base64_token_looks_random(s, n))
+		return 0;
+	return (paranoid || keyless_token_has_random_looking_run_or_is_long_hex(s, n)) &&
 	       entropy_secret(s, n);
 }
 
@@ -1673,6 +1701,17 @@ static int spaced_eq_follows(const char *in, size_t inlen, size_t from) {
 	if (i == from || i >= inlen || in[i] != '=')
 		return 0;
 	return i + 1 >= inlen || in[i + 1] != '=';
+}
+
+static int value_follows_on_line(const char *in, size_t inlen, size_t from) {
+	size_t i = from;
+	while (i < inlen && (in[i] == ' ' || in[i] == '\t'))
+		i++;
+	if (i >= inlen || strchr("\r\n#,;", in[i]))
+		return 0;
+	if (!strchr(")]}", in[i]))
+		return 1;
+	return i + 1 < inlen && !isspace((unsigned char)in[i + 1]) && !strchr(")]},;", in[i + 1]);
 }
 
 static int keyed_mask(const char *key, const char *v, size_t vn) {
@@ -2162,6 +2201,13 @@ static void mask_tokens(const char *in, size_t inlen, char **out, size_t *outcap
 		size_t eq = s;
 		while (eq < te && in[eq] != '=')
 			eq++;
+		if (eq < te && padded_base64_token_looks_random(in + s, te - s)) {
+			char *padded_prefix_key = key_run(in + s, eq - s);
+			int prefix_names_secret = padded_prefix_key && suspicious_key_name(padded_prefix_key);
+			free(padded_prefix_key);
+			if (!prefix_names_secret)
+				eq = te;
+		}
 
 		char *key = eq < te ? key_run(in + s, eq - s) : NULL;
 		size_t ms = key ? eq + 1 : s;
@@ -2220,8 +2266,13 @@ static void mask_tokens(const char *in, size_t inlen, char **out, size_t *outcap
 			/* A key that has already declined this value settles it. Falling
 			 * through to the keyless floor would let entropy mask a value
 			 * that GIT_COMMIT or SSH_AUTH_SOCK had just spared. */
-			hit = te > s && ((keyed ? token_shape_secret(in + s, te - s)
-			                        : keyless_token_has_secret_shape_or_entropy(in + s, te - s)) ||
+			int token_names_next_value =
+			    bare ||
+			    (!key && ((e == te + 1 && in[te] == ':' && value_follows_on_line(in, inlen, e)) ||
+				          spaced_eq_follows(in, inlen, e)));
+			hit = te > s && ((keyed || token_names_next_value
+			                      ? token_shape_secret(in + s, te - s)
+			                      : keyless_token_has_secret_shape_or_entropy(in + s, te - s)) ||
 			                 (scheme && authz_run(in + s, te - s, scheme)));
 		}
 		if (!hit && !key && te > s) {
