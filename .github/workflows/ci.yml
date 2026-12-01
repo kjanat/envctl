@@ -83,7 +83,7 @@ jobs:
           test "${minos}" = 11.0
       - name: Install spdx-tools
         if: matrix.target == 'linux-amd64'
-        uses: kjanat/mise-action@ba8cdde9e7e3d26d190654d59b29bfeef2fb285c # v6
+        uses: kjanat/mise-action@f60f3913dadcd73bd6bc07982ece93d705bf74bc # v6
         with: { install_args: "pypi:spdx-tools" }
       - name: Test the release SBOM command line
         if: matrix.target == 'linux-amd64'

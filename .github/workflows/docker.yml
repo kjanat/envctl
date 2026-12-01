@@ -106,7 +106,7 @@ jobs:
           echo "hub=${hub}" >> "${GITHUB_ENV}"
       # pyspdxtools checks the image SBOM, at the version .tool-versions sets.
       - name: Install spdx-tools
-        uses: kjanat/mise-action@ba8cdde9e7e3d26d190654d59b29bfeef2fb285c # v6
+        uses: kjanat/mise-action@f60f3913dadcd73bd6bc07982ece93d705bf74bc # v6
         with: { install_args: "pypi:spdx-tools nodejs" }
       - name: Write the image SBOM
         env: { I: *image, INFO: *info, SBP: &sbp "${{ runner.temp }}/envctl-image.spdx.json" }
