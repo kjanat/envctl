@@ -368,13 +368,12 @@ run_case() {
 			(
 				cd "${dir}" || exit 2
 				mkfifo .stdin-fifo .stdout-fifo || exit 2
+				exec 3<>.stdin-fifo 4<>.stdout-fifo || exit 2
 				(
 					trap '' PIPE
 					exec "${launch[@]}"
-				) <.stdin-fifo >.stdout-fifo 2>.stderr &
+				) <.stdin-fifo >.stdout-fifo 2>.stderr 3>&- 4>&- &
 				producer=$!
-				exec 3>.stdin-fifo
-				exec 4<.stdout-fifo
 				printf '%s\n' "${first}" >&3 2>/dev/null 4<&- &
 				first_writer=$!
 				first_out=
@@ -413,9 +412,12 @@ run_case() {
 				(
 					trap '' PIPE
 					printf '%s\n' "${second}"
-				) >&3 2>/dev/null || true
+				) >&3 2>/dev/null &
+				second_writer=$!
 				wait "${producer}"
 				producer_rc=$?
+				kill "${second_writer}" 2>/dev/null || true
+				wait "${second_writer}" 2>/dev/null || true
 				exec 3>&-
 				kill -TERM "${watchdog}" 2>/dev/null || true
 				wait "${watchdog}" 2>/dev/null || true
