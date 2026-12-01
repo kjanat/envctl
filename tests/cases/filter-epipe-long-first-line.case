@@ -1,0 +1,19 @@
+%% args
+redact
+--no-env
+
+%% mode
+epipe-open
+
+%% stdin-cmd
+printf 'API_TOKEN=%s\n' "$(printf '%1048576s' '' | tr ' ' a)"
+printf 'API_TOKEN=%s\n' An0therS3cretHunter2Value
+
+%% exit
+2
+
+%% stdout
+API_TOKEN=<redacted>
+
+%% stderr
+envctl: write failed

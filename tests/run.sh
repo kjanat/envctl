@@ -87,7 +87,7 @@ validate_sections() {
 		[[ ${line} == '%% '* ]] || continue
 		marker=${line#'%% '}
 		case ${marker} in
-			args | stdout | env | stdin-file | stdin | setenv | stdout-file | stdout-cmd | file | stderr | exit | mode | fifo-file) ;;
+			args | stdout | env | stdin-file | stdin-cmd | stdin | setenv | stdout-file | stdout-cmd | file | stderr | exit | mode | fifo-file) ;;
 			*)
 				fail_case "${name}"
 				printf '        unknown section: %s\n' "${marker}"
@@ -218,6 +218,14 @@ run_case() {
 		local rel
 		rel=$(section "${file}" stdin-file)
 		stdin=${fx}/${rel}
+	elif has_section "${file}" stdin-cmd; then
+		section "${file}" stdin-cmd >"${dir}/.stdincmd"
+		bash "${dir}/.stdincmd" >"${dir}/.stdin" || {
+			fail_case "${name}"
+			printf '        stdin-cmd failed\n'
+			return
+		}
+		stdin=${dir}/.stdin
 	fi
 
 	local mode=plain
@@ -233,7 +241,7 @@ run_case() {
 		skipped+=("${name} (no pty available)")
 		return
 	fi
-	if [[ ${mode} == pty ]] && { has_section "${file}" stdin || has_section "${file}" stdin-file; }; then
+	if [[ ${mode} == pty ]] && { has_section "${file}" stdin || has_section "${file}" stdin-file || has_section "${file}" stdin-cmd; }; then
 		fail_case "${name}"
 		printf '        pty mode does not support configured stdin\n'
 		return
@@ -366,8 +374,9 @@ run_case() {
 				) <.stdin-fifo >.stdout-fifo 2>.stderr &
 				producer=$!
 				exec 3>.stdin-fifo
-				printf '%s\n' "${first}" >&3 || true
 				exec 4<.stdout-fifo
+				printf '%s\n' "${first}" >&3 2>/dev/null 4<&- &
+				first_writer=$!
 				first_out=
 				if IFS= read -r -t 30 first_out <&4; then
 					printf '%s\n' "${first_out}"
@@ -375,6 +384,8 @@ run_case() {
 					printf '%s' "${first_out}"
 				fi >.stdout
 				exec 4<&-
+				kill "${first_writer}" 2>/dev/null || true
+				wait "${first_writer}" 2>/dev/null || true
 				(
 					sleeper=
 					trap '
@@ -399,7 +410,10 @@ run_case() {
 					fi
 				) 3>&- &
 				watchdog=$!
-				printf '%s\n' "${second}" >&3 2>/dev/null || true
+				(
+					trap '' PIPE
+					printf '%s\n' "${second}"
+				) >&3 2>/dev/null || true
 				wait "${producer}"
 				producer_rc=$?
 				exec 3>&-
