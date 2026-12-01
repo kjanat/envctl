@@ -1803,6 +1803,13 @@ static int json_whitespace(unsigned char c) {
 	return c == ' ' || c == '\t' || c == '\n' || c == '\r';
 }
 
+static int json_string_value_is_single_undelimited_token(const char *v, size_t n) {
+	for (size_t i = 0; i < n; i++)
+		if (is_text_delim((unsigned char)v[i]))
+			return 0;
+	return 1;
+}
+
 static int mask_json_pair(const char *in, size_t inlen, size_t *p, char **out, size_t *outcap,
                           size_t *len) {
 	if (in[*p] != '"')
@@ -1841,7 +1848,8 @@ static int mask_json_pair(const char *in, size_t inlen, size_t *p, char **out, s
 	int hit = ve > quote + 1 && keyed_mask(key, in + quote + 1, ve - quote - 1);
 	int digest_key = digestish_key_name(key);
 	free(key);
-	if (!hit && digest_key) {
+	if (!hit && digest_key &&
+	    json_string_value_is_single_undelimited_token(in + quote + 1, ve - quote - 1)) {
 		buf_put(out, outcap, len, in + *p, ve + 1 - *p);
 		*p = ve + 1;
 		return 1;
