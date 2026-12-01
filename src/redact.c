@@ -1803,9 +1803,9 @@ static int json_whitespace(unsigned char c) {
 	return c == ' ' || c == '\t' || c == '\n' || c == '\r';
 }
 
-static int json_string_value_is_single_undelimited_token(const char *v, size_t n) {
+static int json_string_value_is_single_token_without_assignment(const char *v, size_t n) {
 	for (size_t i = 0; i < n; i++)
-		if (is_text_delim((unsigned char)v[i]))
+		if (is_text_delim((unsigned char)v[i]) || v[i] == '=')
 			return 0;
 	return 1;
 }
@@ -1849,7 +1849,7 @@ static int mask_json_pair(const char *in, size_t inlen, size_t *p, char **out, s
 	int digest_key = digestish_key_name(key);
 	free(key);
 	if (!hit && digest_key &&
-	    json_string_value_is_single_undelimited_token(in + quote + 1, ve - quote - 1)) {
+	    json_string_value_is_single_token_without_assignment(in + quote + 1, ve - quote - 1)) {
 		buf_put(out, outcap, len, in + *p, ve + 1 - *p);
 		*p = ve + 1;
 		return 1;
@@ -2280,10 +2280,13 @@ static void mask_tokens(const char *in, size_t inlen, char **out, size_t *outcap
 			/* A key that has already declined this value settles it. Falling
 			 * through to the keyless floor would let entropy mask a value
 			 * that GIT_COMMIT or SSH_AUTH_SOCK had just spared. */
-			int token_names_next_value =
-			    bare ||
-			    (!key && ((e == te + 1 && in[te] == ':' && value_follows_on_line(in, inlen, e)) ||
-				          spaced_eq_follows(in, inlen, e)));
+			char *named_key =
+			    !key && ((e == te + 1 && in[te] == ':' && value_follows_on_line(in, inlen, e)) ||
+				         spaced_eq_follows(in, inlen, e))
+			        ? pending_key(in + s, te - s)
+			        : NULL;
+			int token_names_next_value = bare || named_key;
+			free(named_key);
 			hit = te > s && ((keyed || token_names_next_value
 			                      ? token_shape_secret(in + s, te - s)
 			                      : keyless_token_has_secret_shape_or_entropy(in + s, te - s)) ||
