@@ -25,6 +25,7 @@ DEBUG ExternalApplication2026Password: hunter2secret
 found Vq7mKt2XbN8pZc4RwY9eLh3DsF6gJu5A:
 found Vq7mKt2XbN8pZc4RwY9eLh3DsF6gJu5A: # comment
 checked Vq7mKt2XbN8pZc4RwY9eLh3DsF6gJu5A+: valid
+checked +Vq7mKt2XbN8pZc4RwY9eLh3DsF6gJu5A: valid
 DEBUG OAuth2S3TLSv1X509Password= hunter2secret
 DEBUG OAuth2S3TLSv1DbPassword= hunter2secret
 found Vq7mKt2XbN8pZc4RwY9eLh3DsF6gJu5A:, then continued
@@ -53,6 +54,7 @@ DEBUG ExternalApplication2026Password = <redacted>
 DEBUG ExternalApplication2026Password: <redacted>
 found <redacted>:
 found <redacted>: # comment
+checked <redacted>: valid
 checked <redacted>: valid
 DEBUG OAuth2S3TLSv1X509Password= <redacted>
 DEBUG OAuth2S3TLSv1DbPassword= <redacted>
