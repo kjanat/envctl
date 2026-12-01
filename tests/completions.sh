@@ -138,14 +138,14 @@ zsh_render() {
 	zsh -f -c "
 		zmodload zsh/zpty || exit 1
 		zpty c 'zsh -f -i'
-		zpty -w c \"PS1=''; autoload -Uz compinit; compinit -u -d ${work}/zcompdump; source ${script}; echo MARK\"
+		zpty -w c \"PS1='READY%% '; autoload -Uz compinit; compinit -u -d ${work}/zcompdump; source ${script}\"
 		buf=
 		for i in {1..100}; do
-			zpty -r c line 2>/dev/null && buf+=\$line
-			[[ \$buf == *MARK* ]] && break
+			zpty -r -t c line 2>/dev/null && buf+=\$line
+			[[ \$buf == *'READY% '* ]] && break
 			sleep 0.1
 		done
-		[[ \$buf == *MARK* ]] || { print -u2 'zpty setup failed'; exit 1 }
+		[[ \$buf == *'READY% '* ]] || { print -u2 'zpty setup failed'; exit 1 }
 		zpty -w -n c ${line@Q}\$'\t'
 		buf=
 		quiet=0
@@ -153,8 +153,11 @@ zsh_render() {
 			if zpty -r -t c line 2>/dev/null; then
 				buf+=\$line
 				quiet=0
-			elif [[ -n \$buf ]] && (( ++quiet >= 10 )); then
-				break
+			else
+				[[ -n \$buf ]] && (( ++quiet ))
+				if (( quiet >= 30 )) || { (( quiet >= 10 )) && [[ \$buf == *\$'\n'* ]] }; then
+					break
+				fi
 			fi
 			sleep 0.1
 		done
