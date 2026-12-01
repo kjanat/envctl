@@ -27,5 +27,5 @@ Private-Token: <redacted>
 X-Api-Key: <redacted>
 image digest sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08 pulled
 request finished trace=550e8400-e29b-41d4-a716-446655440000 status=200
-commit da39a3ee5e6b4b0d3255bfef95601890afd80709 deployed to staging
+commit <redacted> deployed to staging
 bearer <redacted> accepted

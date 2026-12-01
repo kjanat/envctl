@@ -11,7 +11,7 @@ text/literal-variants.txt
 %% stdout
 leaked <redacted> here
 b64 <redacted>
-emb WFhY<redacted>aWpZWVk=
+emb <redacted>
 url <redacted>
 json {"pw": "<redacted>"}
 port 3000 stays

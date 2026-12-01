@@ -28,6 +28,13 @@ GCP_BROWSER=AIzaSyA1bC2dE3fG4hI5jK6lM7nO8pQ9rS0tU1v
 SENDGRID=SG.actualIdPart123.actualSecretPart456
 GENERIC_SK=sk-Bt7kUz4RwN9xPc3MvY6eKh2GsD8f
 ID_JWT=eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJVadQssw5c
+CF_GLOBAL=cfk_Gd3hLp9XwT6zKq2NbV8eYs4RfM7uCa5jHk9pTw3M1a2b3c4d
+CF_USER=cfut_Gd3hLp9XwT6zKq2NbV8eYs4RfM7uCa5jHk9pTw3M1a2b3c4d
+CF_ACCOUNT=cfat_Gd3hLp9XwT6zKq2NbV8eYs4RfM7uCa5jHk9pTw3M1a2b3c4d
+CF_SERVICE=cfast_Gd3hLp9XwT6zKq2NbV8eYs4RfM7uCa5jHk9pTw3M1a2b3c4d
+cfat_Gd3hLp9XwT6zKq2NbV8eYs4RfM7uCa5jHk9pTw3M1a2b3c4d
+CF_SHORT=cfut_Gd3hLp9XwT6zKq2N
+CF_WORD=cfk_config_value
 PREFIX_ONLY=ghp
 SHORT_SK=sk-abc
 GH_SHORT=ghp_AbC123
@@ -60,6 +67,13 @@ GCP_BROWSER=<redacted>
 SENDGRID=<redacted>
 GENERIC_SK=<redacted>
 ID_JWT=<redacted>
+CF_GLOBAL=<redacted>
+CF_USER=<redacted>
+CF_ACCOUNT=<redacted>
+CF_SERVICE=<redacted>
+<redacted>
+CF_SHORT=cfut_Gd3hLp9XwT6zKq2N
+CF_WORD=cfk_config_value
 PREFIX_ONLY=ghp
 SHORT_SK=sk-abc
 GH_SHORT=ghp_AbC123

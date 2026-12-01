@@ -100,7 +100,8 @@ travel.
 
 `Authorization: Bearer` and `Basic` values, connection-string fragments
 (`;Password=`, `;Pwd=`, `sslkey=`), known token prefixes (`ghp_`, `sk_live_`,
-`AKIA`, `A3T…`, `LS0tLS1` for a base64-wrapped PEM), and JWT compact form.
+`cfut_`, `cfat_`, `AKIA`, `A3T…`, `LS0tLS1` for a base64-wrapped PEM), and JWT
+compact form.
 
 ### Deliberately left visible
 
@@ -174,8 +175,17 @@ The positional names the env file supplying literal values, defaulting to
 `./.env` when it exists. Every maskable value in that file is matched in both
 its stored and decoded forms, together with its base64, URL-encoded, and
 JSON-escaped forms. This also covers disabled assignments. The value-shape
-heuristics then run over the rest of the text, and entropy applies only on lines
-carrying a key name, or on every line under `--paranoid`.
+heuristics then run over the rest of the text.
+
+A token without a key is scored against the entropy bar when it is 32+ hex
+characters, such as a commit id in prose, or when it holds a run of 16+ letters
+and digits that mixes upper case, lower case, and digits and switches between
+them at least once every four characters. Paths, file names, CamelCase names,
+and dashed identifiers such as `SPDXRef-File-envctl-linux-amd64` stay visible. A
+padded base64 token of that shape is scored whole, `==` included. A
+word that names the next value (`Name:` or `Name =`) is scored as a key. Under
+`--paranoid` every keyless token is scored. A keyed value is scored under a
+suspicious key name, or under any key with `--paranoid`.
 
 An assignment parses with or without spaces around its separator, so
 `.aws/credentials` and other INI files that write `key = value` are covered, and
