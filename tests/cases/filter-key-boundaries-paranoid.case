@@ -1,0 +1,56 @@
+%% args
+redact
+--no-env
+--paranoid
+
+%% stdin
+k PostgreSQL16AdminPassword: hunter2secret
+k --PostgreSQL16AdminPassword: hunter2secret
+k +PostgreSQL16AdminPassword: hunter2secret
+k -PostgreSQL16AdminPassword: hunter2secret
+k (PostgreSQL16AdminPassword: hunter2secret
+k PostgreSQL16AdminPassword: ]hunter2secret
+k --PostgreSQL16AdminPassword: ]hunter2secret
+k PostgreSQL16AdminPassword = hunter2secret
+k --PostgreSQL16AdminPassword = hunter2secret
+k +PostgreSQL16AdminPassword = hunter2secret
+k PostgreSQL16AdminPassword= hunter2secret
+k --PostgreSQL16AdminPassword= hunter2secret
+k +PostgreSQL16AdminPassword= hunter2secret
+k -PostgreSQL16AdminPassword= hunter2secret
+k (PostgreSQL16AdminPassword= hunter2secret
+t Vq7mKt2XbN8pZc4RwY9eLh3DsF6gJu5A:
+t +Vq7mKt2XbN8pZc4RwY9eLh3DsF6gJu5A:
+t --Vq7mKt2XbN8pZc4RwY9eLh3DsF6gJu5A:
+t +Vq7mKt2XbN8pZc4RwY9eLh3DsF6gJu5A: valid
+t +Vq7mKt2XbN8pZc4RwY9eLh3DsF6gJu5A: # comment
+t +Vq7mKt2XbN8pZc4RwY9eLh3DsF6gJu5A: ) closing
+t +Vq7mKt2XbN8pZc4RwY9eLh3DsF6gJu5A:, then
+t +Vq7mKt2XbN8pZc4RwY9eLh3DsF6gJu5A: ] x
+t +Vq7mKt2XbN8pZc4RwY9eLh3DsF6gJu5A = valid
+
+%% stdout
+k PostgreSQL16AdminPassword: <redacted>
+k --PostgreSQL16AdminPassword: <redacted>
+k +PostgreSQL16AdminPassword: <redacted>
+k -PostgreSQL16AdminPassword: <redacted>
+k (PostgreSQL16AdminPassword: <redacted>
+k PostgreSQL16AdminPassword: ]<redacted>
+k --PostgreSQL16AdminPassword: ]<redacted>
+k PostgreSQL16AdminPassword = <redacted>
+k --PostgreSQL16AdminPassword = <redacted>
+k +PostgreSQL16AdminPassword = <redacted>
+k PostgreSQL16AdminPassword= <redacted>
+k --PostgreSQL16AdminPassword= <redacted>
+k +PostgreSQL16AdminPassword= <redacted>
+k -PostgreSQL16AdminPassword= <redacted>
+k (PostgreSQL16AdminPassword= <redacted>
+t <redacted>:
+t <redacted>:
+t <redacted>:
+t <redacted>: valid
+t <redacted>: # comment
+t <redacted>: ) closing
+t <redacted>:, then
+t <redacted>: ] x
+t <redacted> = valid

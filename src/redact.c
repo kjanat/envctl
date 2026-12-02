@@ -1689,8 +1689,9 @@ static char *tail_key_run(const char *s, size_t n) {
 	return key_run(s + ks, n - ks);
 }
 
-static char *pending_key(const char *s, size_t n) {
+static char *pending_key_whole(const char *s, size_t n, int *whole) {
 	char *k = key_run(s, n);
+	*whole = k != NULL;
 	return k ? k : tail_key_run(s, n);
 }
 
@@ -2225,6 +2226,13 @@ static void mask_tokens(const char *in, size_t inlen, char **out, size_t *outcap
 		}
 
 		char *key = eq < te ? key_run(in + s, eq - s) : NULL;
+		if (!key && eq > s && eq + 1 == te) {
+			char *decorated = tail_key_run(in + s, eq - s);
+			if (decorated && suspicious_key_name(decorated))
+				key = decorated;
+			else
+				free(decorated);
+		}
 		size_t ms = key ? eq + 1 : s;
 		size_t kx = eq < te && !should_mask_token(in + s, eq - s)
 		                ? actions_expression_span(in + eq + 1, inlen - eq - 1)
@@ -2264,6 +2272,16 @@ static void mask_tokens(const char *in, size_t inlen, char **out, size_t *outcap
 		}
 		const char *kn = key ? key : pend;
 		int bare = key && te == ms;
+		int colon_follows = !key && e == te + 1 && in[te] == ':';
+		int spaced_follows = !key && spaced_eq_follows(in, inlen, e);
+		int named_whole_word = 0;
+		char *named_key = colon_follows || spaced_follows
+		                      ? pending_key_whole(in + s, te - s, &named_whole_word)
+		                      : NULL;
+		int names_value_on_line =
+		    (colon_follows && value_follows_on_line(in, inlen, e)) || spaced_follows;
+		int token_names_next_value = bare || (named_key && names_value_on_line &&
+		                                      (named_whole_word || suspicious_key_name(named_key)));
 		int separator = !key && pend && te - s == 1 && in[s] == '=';
 		int property_shaped = !key && pend && te - s > 1 && (in[s] == '&' || in[s] == '!') &&
 		                      yaml_node_value_follows_property(in, inlen, te);
@@ -2281,16 +2299,6 @@ static void mask_tokens(const char *in, size_t inlen, char **out, size_t *outcap
 			/* A key that has already declined this value settles it. Falling
 			 * through to the keyless floor would let entropy mask a value
 			 * that GIT_COMMIT or SSH_AUTH_SOCK had just spared. */
-			char *named_key =
-			    !key && ((e == te + 1 && in[te] == ':' && value_follows_on_line(in, inlen, e)) ||
-				         spaced_eq_follows(in, inlen, e))
-			        ? pending_key(in + s, te - s)
-			        : NULL;
-			char *whole_word_key = named_key ? key_run(in + s, te - s) : NULL;
-			int token_names_next_value =
-			    bare || whole_word_key || (named_key && suspicious_key_name(named_key));
-			free(whole_word_key);
-			free(named_key);
 			hit = te > s && ((keyed || token_names_next_value
 			                      ? token_shape_secret(in + s, te - s)
 			                      : keyless_token_has_secret_shape_or_entropy(in + s, te - s)) ||
@@ -2332,13 +2340,13 @@ static void mask_tokens(const char *in, size_t inlen, char **out, size_t *outcap
 		if (!hit && bare) {
 			next_pend = key;
 			key = NULL;
-		} else if (!hit && !key && e == te + 1 && in[te] == ':') {
-			next_pend = pending_key(in + s, te - s);
-			next_pend_is_yaml_mapping_key = token_starts_yaml_mapping_key(in, s);
-		} else if (!hit && !key && spaced_eq_follows(in, inlen, e)) {
+		} else if (!hit && (colon_follows || spaced_follows)) {
 			/* KEY = VALUE splits into three tokens, so the key has to outlive
 			 * the separator to reach the value it belongs to. */
-			next_pend = pending_key(in + s, te - s);
+			next_pend = named_key;
+			named_key = NULL;
+			if (colon_follows)
+				next_pend_is_yaml_mapping_key = token_starts_yaml_mapping_key(in, s);
 		} else if ((!hit && separator) || property_shaped) {
 			next_pend = pend;
 			next_pend_is_yaml_mapping_key = pend_is_yaml_mapping_key;
@@ -2347,6 +2355,7 @@ static void mask_tokens(const char *in, size_t inlen, char **out, size_t *outcap
 		free(pend);
 		pend = next_pend;
 		pend_is_yaml_mapping_key = next_pend_is_yaml_mapping_key;
+		free(named_key);
 		free(key);
 	}
 

@@ -368,21 +368,31 @@ run_case() {
 			(
 				cd "${dir}" || exit 2
 				mkfifo .stdin-fifo .stdout-fifo || exit 2
+				exec 3<>.stdin-fifo 4<>.stdout-fifo || exit 2
 				(
 					trap '' PIPE
 					exec "${launch[@]}"
-				) <.stdin-fifo >.stdout-fifo 2>.stderr &
+				) <.stdin-fifo >.stdout-fifo 2>.stderr 3>&- 4>&- &
 				producer=$!
-				exec 3>.stdin-fifo
-				exec 4<.stdout-fifo
 				printf '%s\n' "${first}" >&3 2>/dev/null 4<&- &
 				first_writer=$!
 				first_out=
-				if IFS= read -r -t 30 first_out <&4; then
-					printf '%s\n' "${first_out}"
-				else
-					printf '%s' "${first_out}"
-				fi >.stdout
+				for ((waited = 0; waited < 30; waited++)); do
+					chunk=
+					if IFS= read -r -t 1 chunk <&4; then
+						first_out+=${chunk}$'\n'
+						break
+					fi
+					first_out+=${chunk}
+					kill -0 "${producer}" 2>/dev/null && continue
+					if IFS= read -r -t 1 chunk <&4; then
+						first_out+=${chunk}$'\n'
+					else
+						first_out+=${chunk}
+					fi
+					break
+				done
+				printf '%s' "${first_out}" >.stdout
 				exec 4<&-
 				kill "${first_writer}" 2>/dev/null || true
 				wait "${first_writer}" 2>/dev/null || true
@@ -413,9 +423,12 @@ run_case() {
 				(
 					trap '' PIPE
 					printf '%s\n' "${second}"
-				) >&3 2>/dev/null || true
+				) >&3 2>/dev/null &
+				second_writer=$!
 				wait "${producer}"
 				producer_rc=$?
+				kill "${second_writer}" 2>/dev/null || true
+				wait "${second_writer}" 2>/dev/null || true
 				exec 3>&-
 				kill -TERM "${watchdog}" 2>/dev/null || true
 				wait "${watchdog}" 2>/dev/null || true
