@@ -22,7 +22,7 @@ jobs:
           - { target: windows-arm64, runner: windows-11-arm, mingw-compiler: clang, msystem: CLANGARM64 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with: { persist-credentials: false }
+        with: { persist-credentials: false, fetch-depth: 0 }
       - name: Keep temporary files on the D drive
         run: |
           tmp="$(cygpath -u "${RUNNER_TEMP}")"
