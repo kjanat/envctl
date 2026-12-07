@@ -26,6 +26,7 @@ jobs:
     defaults: { run: { shell: "${{ matrix.freebsd && 'freebsd {0}' || 'bash' }}" } }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: { fetch-depth: 0 }
       - parallel:
           - uses: kjanat/runner@b32ea932a1813ae0be44e755c16df9f9f5ca86a4 # v0.28.0
           - name: Install ${{ matrix.apt }}
@@ -40,12 +41,17 @@ jobs:
           tmp="$(cygpath -u "${RUNNER_TEMP}")"
           [[ -d /d ]] && tmp=/d/tmp && mkdir -p "${tmp}"
           echo "TMPDIR=${tmp}" | tee -a "${GITHUB_ENV}"
+      # The FreeBSD VM has no git, so the host resolves the version the Makefile stamps.
+      - name: Resolve the version for FreeBSD
+        if: matrix.freebsd != ''
+        shell: bash
+        run: echo "VERSION=$(git describe --tags --abbrev --dirty)" | tee -a "${GITHUB_ENV}"
       - name: Start FreeBSD ${{ matrix.freebsd }}
         if: matrix.freebsd != ''
         uses: vmactions/freebsd-vm@811efaaac0668df8bfb8308c3ec997b5ab50037b # v1.6.0
         with:
           release: ${{ matrix.freebsd }}
-          envs: COMPLETIONS_SHELLS
+          envs: VERSION COMPLETIONS_SHELLS
           prepare: pkg install -y ${{ matrix.pkg }}
           cache-after-prepare: true # Lets later runs skip the package downloads.
           debug-on-error: ${{ vars.DEBUG_ON_ERROR }} # Get a VNC link into a failed VM.
