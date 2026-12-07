@@ -17,9 +17,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { target: windows-amd64, runner: windows-latest }
+          - { target: windows-amd64, runner: windows-latest, mingw-compiler: gcc }
           # The ARM64 image's gcc targets x64, so MinGW-w64 for ARM64 is clang from the MSYS2 in C:\msys64.
-          - { target: windows-arm64, runner: windows-11-arm, msystem: CLANGARM64 }
+          - { target: windows-arm64, runner: windows-11-arm, mingw-compiler: clang, msystem: CLANGARM64 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with: { persist-credentials: false }
@@ -57,7 +57,7 @@ jobs:
           {
             printf '## %s\n\n' '${{ matrix.target }}'
             bash .github/windows-toolchain-performance-comparison.sh \
-              msvc=dist/msvc/envctl-${{ matrix.target }}.exe \
-              cl=dist/cl/envctl-${{ matrix.target }}.exe \
-              mingw=dist/mingw/envctl-${{ matrix.target }}.exe
+              clang-targeting-msvc=dist/msvc/envctl-${{ matrix.target }}.exe \
+              visual-studio-cl=dist/cl/envctl-${{ matrix.target }}.exe \
+              mingw-w64-${{ matrix.mingw-compiler }}=dist/mingw/envctl-${{ matrix.target }}.exe
           } | tee -a "${GITHUB_STEP_SUMMARY}"
