@@ -1,0 +1,63 @@
+name: windows-toolchain-performance-comparison
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - .github/windows-toolchain-performance-comparison.sh
+      - .github/workflows/windows-toolchain-performance-comparison.yml
+permissions: { contents: read }
+defaults: { run: { shell: bash } }
+jobs:
+  compare:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    cancel-timeout-minutes: 1
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: windows-amd64, runner: windows-latest, mingw-compiler: gcc }
+          # The ARM64 image's gcc targets x64, so MinGW-w64 for ARM64 is clang from the MSYS2 in C:\msys64.
+          - { target: windows-arm64, runner: windows-11-arm, mingw-compiler: clang, msystem: CLANGARM64 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - name: Keep temporary files on the D drive
+        run: |
+          tmp="$(cygpath -u "${RUNNER_TEMP}")"
+          [[ -d /d ]] && tmp=/d/tmp && mkdir -p "${tmp}"
+          echo "TMPDIR=${tmp}" | tee -a "${GITHUB_ENV}"
+      - parallel:
+          - name: Install hyperfine
+            uses: kjanat/mise-action@f60f3913dadcd73bd6bc07982ece93d705bf74bc # v6
+            with: { install_args: "github:sharkdp/hyperfine" }
+          - uses: kjanat/actions-shells@c76f860357b0960cb5643c5165725935f4d2b241 # v0.3.0
+          - name: Install MSYS2 clang for ARM64
+            if: matrix.msystem != ''
+            shell: &msys2 C:\msys64\usr\bin\bash.exe -leo pipefail {0}
+            env: &msys2-environment { MSYSTEM: "${{ matrix.msystem }}", CHERE_INVOKING: "1", MSYS2_PATH_TYPE: inherit }
+            run: pacman -Sy --noconfirm --needed make diffutils mingw-w64-clang-aarch64-clang
+      - name: Build envctl-${{ matrix.target }} with clang targeting MSVC
+        run: make dist-${{ matrix.target }} WINDOWS_TOOLCHAIN=msvc DIST=dist/msvc
+      - name: Build envctl-${{ matrix.target }} with Visual Studio's cl
+        shell: actions-shell msvc {0}
+        run: make dist-${{ matrix.target }} WINDOWS_TOOLCHAIN=cl DIST=dist/cl
+      - name: Build envctl-${{ matrix.target }} with MinGW-w64 gcc
+        if: matrix.msystem == ''
+        run: &mingw make dist-${{ matrix.target }} WINDOWS_TOOLCHAIN=mingw DIST=dist/mingw
+      - name: Build envctl-${{ matrix.target }} with MinGW-w64 clang
+        if: matrix.msystem != ''
+        shell: *msys2
+        env: *msys2-environment
+        run: *mingw
+      - name: Compare the toolchains
+        timeout-minutes: 30
+        run: |
+          {
+            printf '## %s\n\n' '${{ matrix.target }}'
+            bash .github/windows-toolchain-performance-comparison.sh \
+              clang-targeting-msvc=dist/msvc/envctl-${{ matrix.target }}.exe \
+              visual-studio-cl=dist/cl/envctl-${{ matrix.target }}.exe \
+              mingw-w64-${{ matrix.mingw-compiler }}=dist/mingw/envctl-${{ matrix.target }}.exe
+          } | tee -a "${GITHUB_STEP_SUMMARY}"

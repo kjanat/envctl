@@ -40,6 +40,8 @@ CFLAGS   ?= -nologo -O2 -W4 -WX -std:c11 -Isrc
 # cl writes no dependency files, so every object depends on every header.
 DEPFLAGS ?=
 HEADERS  := $(wildcard src/*.h)
+# cl warns D9024 about every input file whose suffix is not .obj.
+OBJECT_FILE_SUFFIX := .obj
 OBJ_OUT  := -Fo
 EXE_OUT  := -Fe
 ifeq ($(origin CC),default)
@@ -52,6 +54,7 @@ WINDOWS_LDFLAGS  := -static -s
 endif
 OBJ_OUT ?= -o
 EXE_OUT ?= -o
+OBJECT_FILE_SUFFIX ?= .o
 
 CC       ?= cc
 HOSTCC   ?= $(CC)
@@ -130,12 +133,12 @@ obj/$1/.build-configuration: FORCE
 	@printf '%s\n' $$(call shell_quote,$$($2) $$(CFLAGS) $3 $$(DEPFLAGS) -c) \
 		$$(call shell_quote,$$($2) $$(CFLAGS) $3 $4) > "$$@.tmp"
 	@if cmp -s "$$@.tmp" "$$@"; then rm -f "$$@.tmp"; else mv -f "$$@.tmp" "$$@"; fi
-obj/$1/%.o: src/%.c $$(STAMP) obj/$1/.build-configuration $$(HEADERS)
+obj/$1/%$(OBJECT_FILE_SUFFIX): src/%.c $$(STAMP) obj/$1/.build-configuration $$(HEADERS)
 	@mkdir -p "$$(@D)"
 	$$($2) $$(CFLAGS) $3 $$(DEPFLAGS) -c $$(OBJ_OUT)$$@ $$<
-$5: $$(SRCS:src/%.c=obj/$1/%.o) obj/$1/.build-configuration
+$5: $$(SRCS:src/%.c=obj/$1/%$(OBJECT_FILE_SUFFIX)) obj/$1/.build-configuration
 	@mkdir -p "$$(@D)"
-	$$($2) $$(CFLAGS) $3 $4 $$(EXE_OUT)$$@ $$(filter %.o,$$^)
+	$$($2) $$(CFLAGS) $3 $4 $$(EXE_OUT)$$@ $$(filter %$(OBJECT_FILE_SUFFIX),$$^)
 -include $$(SRCS:src/%.c=obj/$1/%.d)
 endef
 
