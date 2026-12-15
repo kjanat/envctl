@@ -16,7 +16,7 @@
 	"devDependencies": {
 		"@kjanat/fmt": "latest",
 		"@socketsecurity/bun-security-scanner": "^1",
-		"@types/node": "^24.19.4",
+		"@types/node": "^24.19.5",
 		"tsrs": "latest"
 	},
 	"devEngines": {
