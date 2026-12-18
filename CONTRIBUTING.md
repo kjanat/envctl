@@ -206,6 +206,27 @@ existing release's image, run `docker.yml` with its tag and `publish` ticked. A
 rebuild uses the current distroless base, so the version tag moves to a new
 digest that includes the base's fixes.
 
+### npm releases
+
+The release workflow packs the same seven checked binaries into the
+`envctl-npm` Actions artifact. Tag pushes publish that tarball to npm via
+[trusted publishing](https://docs.npmjs.com/trusted-publishers/). Stable tags
+go to `latest` and prereleases to `next`. Dry runs only pack the tarball.
+
+To publish the first version from an existing GitHub release, use Node 24
+and download the binaries and checksums into an empty directory:
+
+```sh
+gh release download v0.9.1 --repo kjanat/envctl --dir npm-assets \
+  --pattern 'envctl-*' --pattern SHA256SUMS
+node .github/pack-npm.mjs v0.9.1 npm-assets npm-dist
+npm publish ./npm-dist/kjanat-envctl-0.9.1.tgz --access public
+```
+
+For later releases, add a GitHub Actions trusted publisher to
+`@kjanat/envctl` on npm: owner `kjanat`, repository `envctl`, workflow
+`release.yml`, environment `npm`. Grant `npm publish`. No GitHub secret is needed.
+
 [`kprint.toml`]: kprint.toml
 [`tests/run.sh`]: tests/run.sh
 [`tests/completions.sh`]: tests/completions.sh
