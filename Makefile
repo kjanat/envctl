@@ -117,7 +117,8 @@ shell_quote = '$(subst ','"'"',$1)'
 NPROCS := $(shell getconf _NPROCESSORS_ONLN 2>/dev/null || getconf NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.logicalcpu 2>/dev/null || nproc 2>/dev/null || echo 2)
 MAKEFLAGS += -j$(NPROCS)
 
-WASI_CC ?= clang
+WASI_SDK ?=
+WASI_CC ?= $(if $(WASI_SDK),"$(call slash,$(WASI_SDK))/bin/clang$(EXE)",clang)
 WASI_SYSROOT ?=
 WASM_CFLAGS ?= -O2 -Wall -Wextra -Werror -Wpedantic -Wshadow -std=c11 -Isrc
 WASM_BIN := distribution/wasi/envctl.wasm

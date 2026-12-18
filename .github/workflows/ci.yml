@@ -99,29 +99,19 @@ jobs:
         if: matrix.target == 'linux-amd64' || runner.os == 'Windows'
         with: { node-version: '24', package-manager-cache: false }
       - name: Install wasi-sdk
-        if: matrix.target == 'linux-amd64'
-        working-directory: ${{ runner.temp }}
-        run: |
-          curl --fail --silent --show-error --location --retry 3 --remote-name https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-35/wasi-sdk-35.0-x86_64-linux.tar.gz
-          echo "92848e3c1e3ba924d88489232ab916af7e7ff143ae9dd5f0e437ee0ba4e88d72  wasi-sdk-35.0-x86_64-linux.tar.gz" | sha256sum --check
-          tar -xzf wasi-sdk-35.0-x86_64-linux.tar.gz
+        if: matrix.target == 'linux-amd64' || runner.os == 'Windows'
+        uses: kjanat/mise-action@f60f3913dadcd73bd6bc07982ece93d705bf74bc # v6
+        with:
+          mise_env: wasm
+          install_args: github:WebAssembly/wasi-sdk
+          add_shims_to_path: false
       - name: Test the Node-hosted Wasm CLI
-        if: matrix.target == 'linux-amd64'
-        run: make test-wasm WASI_CC="${RUNNER_TEMP}/wasi-sdk-35.0-x86_64-linux/bin/clang"
-
-      - name: Test the Node-hosted Wasm CLI on Windows
-        if: *windows
+        if: matrix.target == 'linux-amd64' || runner.os == 'Windows'
         shell: pwsh
         run: |
-          $sdk = 'wasi-sdk-35.0-x86_64-windows'
-          $archive = Join-Path $env:RUNNER_TEMP "$sdk.tar.gz"
-          Invoke-WebRequest "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-35/$sdk.tar.gz" -OutFile $archive
-          if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne '1b7b1a913800d15a033e70ec0d2ea5809023e683e08d0d57fd88c752545935ab') {
-            throw 'wasi-sdk checksum mismatch'
-          }
-          tar.exe -xzf $archive -C $env:RUNNER_TEMP
-          $clang = (Join-Path $env:RUNNER_TEMP "$sdk/bin/clang.exe").Replace('\', '/')
-          make test-wasm "WASI_CC=$clang"
+          $sdk = mise where 'github:WebAssembly/wasi-sdk'
+          if ($LASTEXITCODE -ne 0 -or !$sdk) { throw 'wasi-sdk is not installed' }
+          make test-wasm "WASI_SDK=$sdk"
 
   # How users install envctl, each on a fresh checkout. Nothing is built there
   # yet, so the setup action's build from source really compiles.

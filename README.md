@@ -35,13 +35,16 @@ binary's build provenance with `gh`.
 
 ### WebAssembly (Node.js)
 
-Build with [wasi-sdk] and Node 24 or newer. Run the wrapper from the working
-directory:
+Build with [wasi-sdk] and Node 24 or newer. The optional mise environment
+installs the same SDK used by CI:
 
 ```sh
-make test-wasm WASI_CC=/path/to/wasi-sdk/bin/clang
+mise --env wasm install github:WebAssembly/wasi-sdk
+make test-wasm WASI_SDK="$(mise --env wasm where github:WebAssembly/wasi-sdk)"
 node /path/to/envctl/distribution/wasi/envctl.mjs set DEBUG 1
 ```
+
+If you already installed the SDK, pass its directory as `WASI_SDK` instead.
 
 The C CLI edits the text; the Node host reads and replaces the file. The
 wrapper limits writes to the working directory. It preserves POSIX mode and

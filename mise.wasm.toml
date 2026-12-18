@@ -1,0 +1,14 @@
+# Opt in with `mise --env wasm`; ordinary native builds don't need this SDK.
+[tools."github:WebAssembly/wasi-sdk"]
+version = "35"
+version_prefix = "wasi-sdk-"
+strip_components = 1
+bin_path = "bin"
+
+[tools."github:WebAssembly/wasi-sdk".platforms.linux-x64]
+asset_pattern = "wasi-sdk-35.0-x86_64-linux.tar.gz"
+checksum = "sha256:92848e3c1e3ba924d88489232ab916af7e7ff143ae9dd5f0e437ee0ba4e88d72"
+
+[tools."github:WebAssembly/wasi-sdk".platforms.windows-x64]
+asset_pattern = "wasi-sdk-35.0-x86_64-windows.tar.gz"
+checksum = "sha256:1b7b1a913800d15a033e70ec0d2ea5809023e683e08d0d57fd88c752545935ab"
