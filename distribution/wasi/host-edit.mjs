@@ -1,4 +1,5 @@
 // @ts-check
+import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import {
 	closeSync,
@@ -15,7 +16,9 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 
+const windows = process.platform === "win32";
 const modeMask = 0o7777n;
 const inputLimit = 64 * 1024 * 1024;
 
@@ -30,9 +33,25 @@ function sameSnapshot(a, b) {
 		&& a.size === b.size && a.mtimeNs === b.mtimeNs && a.ctimeNs === b.ctimeNs;
 }
 
+/** @param {string} target @param {Uint8Array} bytes */
+function replaceWindows(target, bytes) {
+	const systemRoot = process.env.SystemRoot;
+	if (!systemRoot || !isAbsolute(systemRoot)) throw new Error("Windows SystemRoot is unavailable");
+	const powershell = join(systemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+	const helper = fileURLToPath(new URL("./replace-windows.ps1", import.meta.url));
+	const result = spawnSync(
+		powershell,
+		["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "RemoteSigned", "-File", helper, target],
+		{ input: bytes, encoding: "utf8", windowsHide: true },
+	);
+	if (result.error) throw result.error;
+	if (result.status !== 0) throw new Error(result.stderr.trim() || "Windows file replacement failed");
+	if (result.stderr) process.stderr.write(result.stderr);
+}
+
 /** @param {string} directory */
 export function createEditor(directory) {
-	const root = realpathSync(directory);
+	const root = realpathSync.native(directory);
 	let next = 1;
 	/** @type {Map<number, {path: string, dir: string, parent: import("node:fs").BigIntStats, fd: number, stat: import("node:fs").BigIntStats, bytes: Buffer}>} */
 	const edits = new Map();
@@ -46,9 +65,11 @@ export function createEditor(directory) {
 
 	/** @param {string} path */
 	function open(path) {
-		if (process.platform === "win32") throw new Error("host-managed writes require POSIX file modes");
 		const name = basename(path);
-		if (!name || name === "." || name === ".." || path.endsWith(sep)) throw new Error("edit path must name a file");
+		if (
+			!name || name === "." || name === ".." || path.endsWith(sep)
+			|| (windows && (path.endsWith("/") || name.includes(":") || /[. ]$/.test(name)))
+		) throw new Error("edit path must name a file");
 		const prefix = root.endsWith(sep) ? root : root + sep;
 		const abs = isAbsolute(path) ? path : prefix + path;
 		const dir = realpathSync.native(dirname(abs));
@@ -58,10 +79,14 @@ export function createEditor(directory) {
 		}
 		const target = join(dir, name);
 		const parent = lstatSync(dir, { bigint: true });
-		const fd = openSync(target, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+		const before = windows ? lstatSync(target, { bigint: true }) : undefined;
+		if (before && !before.isFile()) throw new Error("not a supported regular file");
+		const flags = windows ? constants.O_RDONLY : constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
+		const fd = openSync(target, flags);
 		try {
 			const stat = fstatSync(fd, { bigint: true });
 			if (!stat.isFile() || stat.size > BigInt(inputLimit)) throw new Error("not a supported regular file");
+			if (before && !sameSnapshot(before, stat)) throw new Error("file changed while opening");
 			const bytes = Buffer.alloc(Number(stat.size));
 			for (let n = 0; n < bytes.length;) {
 				const read = readSync(fd, bytes, n, bytes.length - n, n);
@@ -93,6 +118,13 @@ export function createEditor(directory) {
 		let created = false;
 		try {
 			if (!sameFile(edit.parent, lstatSync(edit.dir, { bigint: true }))) throw new Error("parent directory changed");
+			if (windows) {
+				if (!sameSnapshot(edit.stat, lstatSync(edit.path, { bigint: true }))) {
+					throw new Error("file changed before replacement");
+				}
+				replaceWindows(edit.path, bytes);
+				return;
+			}
 			const fd = openSync(temp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o600);
 			created = true;
 			try {

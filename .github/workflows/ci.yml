@@ -96,7 +96,7 @@ jobs:
         run: node --test tests/sbom-cli.mjs
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        if: matrix.target == 'linux-amd64'
+        if: matrix.target == 'linux-amd64' || runner.os == 'Windows'
         with: { node-version: '24', package-manager-cache: false }
       - name: Install wasi-sdk
         if: matrix.target == 'linux-amd64'
@@ -108,6 +108,20 @@ jobs:
       - name: Test the Node-hosted Wasm CLI
         if: matrix.target == 'linux-amd64'
         run: make test-wasm WASI_CC="${RUNNER_TEMP}/wasi-sdk-35.0-x86_64-linux/bin/clang"
+
+      - name: Test the Node-hosted Wasm CLI on Windows
+        if: *windows
+        shell: pwsh
+        run: |
+          $sdk = 'wasi-sdk-35.0-x86_64-windows'
+          $archive = Join-Path $env:RUNNER_TEMP "$sdk.tar.gz"
+          Invoke-WebRequest "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-35/$sdk.tar.gz" -OutFile $archive
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne '1b7b1a913800d15a033e70ec0d2ea5809023e683e08d0d57fd88c752545935ab') {
+            throw 'wasi-sdk checksum mismatch'
+          }
+          tar.exe -xzf $archive -C $env:RUNNER_TEMP
+          $clang = (Join-Path $env:RUNNER_TEMP "$sdk/bin/clang.exe").Replace('\', '/')
+          make test-wasm "WASI_CC=$clang"
 
   # How users install envctl, each on a fresh checkout. Nothing is built there
   # yet, so the setup action's build from source really compiles.

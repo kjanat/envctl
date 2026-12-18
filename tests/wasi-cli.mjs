@@ -52,3 +52,25 @@ test(
 		}
 	},
 );
+
+test("the Windows Wasm CLI preserves ACLs and recovers from a blocked replacement", {
+	skip: process.platform !== "win32",
+	timeout: 60_000,
+}, () => {
+	const script = fileURLToPath(new URL("./wasi-windows.ps1", import.meta.url));
+	execFileSync(
+		"powershell.exe",
+		[
+			"-NoLogo",
+			"-NoProfile",
+			"-NonInteractive",
+			"-ExecutionPolicy",
+			"RemoteSigned",
+			"-File",
+			script,
+			process.execPath,
+			runner,
+		],
+		{ stdio: "inherit" },
+	);
+});

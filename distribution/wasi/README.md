@@ -21,6 +21,8 @@ preserve mode and ownership before rename. It rejects symlink write targets
 and makes a best-effort check for an intervening edit before replacement.
 That check is not an atomic compare-and-swap. Run only trusted modules in
 trusted working directories; Node's WASI implementation is not a security
-sandbox. The current Node host does not preserve ACLs or extended attributes.
-It supports writes only on POSIX. The import contract is platform-neutral:
-a Windows host would preserve access controls using Windows APIs.
+sandbox. On POSIX, the Node host preserves mode and ownership, but not ACLs or
+extended attributes. On Windows, the host uses Windows PowerShell to stage
+bytes in a private file and replace the original without ignoring ACL merge
+errors. If replacement fails after it starts, the helper reports and keeps
+the recovery paths rather than unlinking them.

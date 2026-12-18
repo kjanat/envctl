@@ -44,9 +44,10 @@ node /path/to/envctl/distribution/wasi/envctl.mjs set DEBUG 1
 ```
 
 The C CLI edits the text; the Node host reads and replaces the file. The
-wrapper supports writes on POSIX hosts, within the working directory, and
-refuses to replace a file if it cannot keep its mode and ownership. This
-is a separate target, not part of the native release matrix.
+wrapper limits writes to the working directory. It preserves POSIX mode and
+ownership, or uses Windows PowerShell to replace the file without dropping
+its Windows access rules. This is a separate target, not part of the native
+release matrix.
 
 [wasi-sdk]: https://github.com/WebAssembly/wasi-sdk
 
