@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import {
 	chmodSync,
+	mkdirSync,
 	mkdtempSync,
 	readdirSync,
 	readFileSync,
@@ -74,3 +75,23 @@ test(
 		assert.throws(() => editor.open("../unrelated-file"), /outside the working directory/);
 	},
 );
+
+test("host resolves parent segments in filesystem order", { skip: process.platform === "win32" }, t => {
+	const { dir, editor, cleanup } = fixture();
+	t.after(cleanup);
+	mkdirSync(join(dir, "a"));
+	mkdirSync(join(dir, "b", "child"), { recursive: true });
+	symlinkSync("../b/child", join(dir, "a", "link"));
+	const a = join(dir, "a", ".env");
+	const b = join(dir, "b", ".env");
+	writeFileSync(a, "DEBUG=a\n");
+	writeFileSync(b, "DEBUG=b\n");
+
+	const { handle, size } = editor.open("a/link/../.env");
+	const snapshot = Buffer.alloc(size);
+	editor.read(handle, snapshot);
+	assert.equal(String(snapshot), "DEBUG=b\n");
+	editor.replace(handle, Buffer.from("DEBUG=updated\n"));
+	assert.equal(String(readFileSync(a)), "DEBUG=a\n");
+	assert.equal(String(readFileSync(b)), "DEBUG=updated\n");
+});

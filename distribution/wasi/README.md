@@ -4,11 +4,12 @@ Build the module with `make wasm WASI_CC=/path/to/wasi-sdk/bin/clang`.
 The command uses standard WASI Preview 1 for arguments, streams and ordinary
 reads. Mutating commands also import three functions from `envctl:edit`:
 
-| Import                                       | Contract                                                                             |
-| -------------------------------------------- | ------------------------------------------------------------------------------------ |
-| `open(pathPtr, pathLen, sizePtr) -> i32`     | Snapshot the file, write its length (a little-endian u32), return a positive handle. |
-| `read(handle, bytesPtr, bytesLen) -> i32`    | Copy the exact snapshot into guest memory.                                           |
-| `replace(handle, bytesPtr, bytesLen) -> i32` | Consume the handle and atomically replace the file with the supplied bytes.          |
+- `open(pathPtr, pathLen, sizePtr) -> i32` snapshots the file, writes its
+  byte length as a little-endian u32 and returns a positive handle.
+- `read(handle, bytesPtr, bytesLen) -> i32` copies the exact snapshot into
+  guest memory. Returns zero on success.
+- `replace(handle, bytesPtr, bytesLen) -> i32` consumes the handle and
+  atomically replaces the file with the supplied bytes. Returns zero on success.
 
 Pointers and lengths are wasm32, paths are UTF-8 bytes, and negative results
 indicate failure. A host should dispose of remaining handles when the run
@@ -20,5 +21,6 @@ preserve mode and ownership before rename. It rejects symlink write targets
 and makes a best-effort check for an intervening edit before replacement.
 That check is not an atomic compare-and-swap. Run only trusted modules in
 trusted working directories; Node's WASI implementation is not a security
-sandbox. ACLs, extended attributes and Windows writes are not supported by
-this host contract.
+sandbox. The current Node host does not preserve ACLs or extended attributes.
+It supports writes only on POSIX. The import contract is platform-neutral:
+a Windows host would preserve access controls using Windows APIs.

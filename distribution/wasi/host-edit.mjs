@@ -14,7 +14,7 @@ import {
 	unlinkSync,
 	writeFileSync,
 } from "node:fs";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 
 const modeMask = 0o7777n;
 const inputLimit = 64 * 1024 * 1024;
@@ -47,13 +47,16 @@ export function createEditor(directory) {
 	/** @param {string} path */
 	function open(path) {
 		if (process.platform === "win32") throw new Error("host-managed writes require POSIX file modes");
-		const abs = resolve(root, path);
-		const dir = realpathSync(dirname(abs));
+		const name = basename(path);
+		if (!name || name === "." || name === ".." || path.endsWith(sep)) throw new Error("edit path must name a file");
+		const prefix = root.endsWith(sep) ? root : root + sep;
+		const abs = isAbsolute(path) ? path : prefix + path;
+		const dir = realpathSync.native(dirname(abs));
 		const rel = relative(root, dir);
 		if (rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
 			throw new Error("edit path is outside the working directory");
 		}
-		const target = join(dir, basename(abs));
+		const target = join(dir, name);
 		const parent = lstatSync(dir, { bigint: true });
 		const fd = openSync(target, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
 		try {
