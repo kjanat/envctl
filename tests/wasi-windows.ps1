@@ -13,7 +13,8 @@ try {
 	$initial = "DEBUG=0$($lf)LABEL=stay$lf"
 	[IO.File]::WriteAllText($target, $initial)
 	$access = [Security.AccessControl.AccessControlSections]::Access
-	$original = Get-Acl -LiteralPath $target
+	# Use the Windows PowerShell .NET API directly, without module autoload.
+	$original = [IO.File]::GetAccessControl($target, $access)
 	$inherited = $original.GetSecurityDescriptorSddlForm($access)
 	$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 	try {
@@ -29,14 +30,14 @@ try {
 	} finally {
 		$identity.Dispose()
 	}
-	Set-Acl -LiteralPath $target -AclObject $original
-	$expectedAcl = (Get-Acl -LiteralPath $target).GetSecurityDescriptorSddlForm($access)
+	[IO.File]::SetAccessControl($target, $original)
+	$expectedAcl = [IO.File]::GetAccessControl($target, $access).GetSecurityDescriptorSddlForm($access)
 	if ($inherited -eq $expectedAcl) { throw 'Fixture must have a different inherited ACL' }
 
 	function Invoke-Envctl {
 		& $Node --disable-warning=ExperimentalWarning $Launcher @args
 		if ($LASTEXITCODE -ne 0) { throw "envctl exited $LASTEXITCODE" }
-		if ((Get-Acl -LiteralPath $target).GetSecurityDescriptorSddlForm($access) -ne $expectedAcl) {
+		if ([IO.File]::GetAccessControl($target, $access).GetSecurityDescriptorSddlForm($access) -ne $expectedAcl) {
 			throw 'envctl changed the file access rules'
 		}
 	}
@@ -65,12 +66,12 @@ try {
 		$lock.Dispose()
 	}
 	if ([IO.File]::ReadAllText($target) -ne "LABEL=stay$lf") { throw 'Failed replacement lost the original' }
-	if ((Get-Acl -LiteralPath $target).GetSecurityDescriptorSddlForm($access) -ne $expectedAcl) {
+	if ([IO.File]::GetAccessControl($target, $access).GetSecurityDescriptorSddlForm($access) -ne $expectedAcl) {
 		throw 'Failed replacement changed the original ACL'
 	}
 	$staged = @(Get-ChildItem -Force -Filter '.envctl-*' | Where-Object { $_.Name -notlike '*.backup' })
 	if ($staged.Count -ne 1) { throw 'Failed replacement did not preserve its candidate' }
-	$stagedAcl = Get-Acl -LiteralPath $staged[0].FullName
+	$stagedAcl = [IO.File]::GetAccessControl($staged[0].FullName, $access)
 	if (!$stagedAcl.AreAccessRulesProtected -or $stagedAcl.Access.Count -ne 1) {
 		throw 'Staged bytes are not in a private file'
 	}
