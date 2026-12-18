@@ -8,6 +8,7 @@
 size_t render_span(FILE *out, const Lines *L, size_t i, size_t span, const char *prefix,
                    int redact);
 void emit(FILE *out, const Lines *L);
-void commit_file(const char *file, Lines *out);
+Lines read_edit_file(const char *file, int *handle);
+void commit_file(const char *file, int handle, Lines *out);
 
 #endif

@@ -33,6 +33,23 @@ Override with `ENVCTL_INSTALL_DIR` and `ENVCTL_VERSION`, set
 `ENVCTL_FROM_SOURCE=1` to always build, or `ENVCTL_ATTEST=1` to also verify the
 binary's build provenance with `gh`.
 
+### WebAssembly (Node.js)
+
+Build with [wasi-sdk] and Node 24 or newer. Run the wrapper from the working
+directory:
+
+```sh
+make test-wasm WASI_CC=/path/to/wasi-sdk/bin/clang
+node /path/to/envctl/distribution/wasi/envctl.mjs set DEBUG 1
+```
+
+The C CLI edits the text; the Node host reads and replaces the file. The
+wrapper supports writes on POSIX hosts, within the working directory, and
+refuses to replace a file if it cannot keep its mode and ownership. This
+is a separate target, not part of the native release matrix.
+
+[wasi-sdk]: https://github.com/WebAssembly/wasi-sdk
+
 ### Release binaries
 
 [GitHub Releases] carries `linux-{amd64,arm64}`, `darwin-{amd64,arm64}`,

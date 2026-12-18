@@ -28,6 +28,7 @@ typedef struct {
 } Assignment;
 
 void lpush(Lines *L, char *s);
+Lines read_lines(FILE *f, const char *file);
 Lines read_file(const char *file);
 void lines_free(Lines *L);
 void lines_free_borrowing(Lines *L, const Lines *borrowed);
