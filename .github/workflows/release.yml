@@ -18,6 +18,7 @@ on:
       - Makefile
       - src/**
       - tests/**
+      - distribution/npm/**
       - .tool-versions
       - .github/*.mjs
       - .github/*.sh
@@ -177,6 +178,43 @@ jobs:
               gh release create "${GITHUB_REF_NAME}" --verify-tag --title "${GITHUB_REF_NAME}" \
                 --notes-file "${RUNNER_TEMP}/notes.md" --generate-notes "${files[@]}" ;;
           esac
+
+  npm-pack:
+    name: Pack npm package
+    # npm versions cannot keep build metadata; native releases can.
+    if: ${{ !contains(inputs.version || github.ref_name, '+') }}
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env: { VERSION: *version }
+    steps:
+      - *CO
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with: { name: release, path: dist }
+      - &NODE
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: "24", package-manager-cache: false }
+      - name: Pack npm tarball
+        run: node .github/pack-npm.mjs "$VERSION" dist "$RUNNER_TEMP/envctl-npm"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with: { if-no-files-found: error, name: npm-package, path: "${{ runner.temp }}/envctl-npm/*.tgz", overwrite: true }
+
+  npm:
+    name: Publish to npm
+    if: github.event_name == 'push' && github.repository == 'kjanat/envctl'
+    needs: npm-pack
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency: { group: npm-publish, queue: max }
+    permissions: { contents: read, id-token: write }
+    environment: { name: npm, url: "https://www.npmjs.com/package/@kjanat/envctl" }
+    steps:
+      - *CO
+      - *NODE
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with: { name: npm-package, path: npm-dist }
+      - name: Publish the release tarball
+        run: node .github/publish-npm.mjs "$GITHUB_REF_NAME" ./npm-dist/*.tgz
 
   docker:
     needs: publish
