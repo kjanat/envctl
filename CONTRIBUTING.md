@@ -209,9 +209,12 @@ digest that includes the base's fixes.
 ### npm releases
 
 The release workflow packs the same seven checked binaries into the
-`envctl-npm` Actions artifact. Tag pushes publish that tarball to npm via
+`npm-package` Actions artifact. Tag pushes publish that tarball to npm via
 [trusted publishing](https://docs.npmjs.com/trusted-publishers/). Stable tags
-go to `latest` and prereleases to `next`. Dry runs only pack the tarball.
+go to `latest` unless a newer version is already there, in which case they go
+to `backfill`. Prereleases go to `next`. Dry runs only pack the tarball. Tags
+with SemVer build metadata (such as `v1.2.3+build.5`) skip npm but still release
+to GitHub and the container registries.
 
 To publish the first version from an existing GitHub release, use Node 24
 and download the binaries and checksums into an empty directory:
