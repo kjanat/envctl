@@ -21,3 +21,6 @@
 /kprint.schema.json
 .docker-test/
 /obj/
+
+/distribution/wasi/envctl.wasm
+kjanat-envctl-*.tgz

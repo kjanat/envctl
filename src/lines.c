@@ -64,11 +64,7 @@ static void push_char(char **buf, size_t *cap, size_t *len, char c) {
  * Portable line reader (no getline): splits on '\n', strips a trailing '\r'
  * so CRLF files read cleanly on any platform.
  */
-Lines read_file(const char *file) {
-	FILE *f = fopen(file, "rb");
-	if (!f)
-		die("cannot open file: %s", file);
-
+Lines read_lines(FILE *f, const char *file) {
 	Lines L = {0};
 	char *buf = NULL;
 	size_t cap = 0, len = 0;
@@ -95,7 +91,17 @@ Lines read_file(const char *file) {
 		lpush(&L, xstrdup(buf));
 	}
 
+	if (ferror(f))
+		die("read error in %s", file);
 	free(buf);
+	return L;
+}
+
+Lines read_file(const char *file) {
+	FILE *f = fopen(file, "rb");
+	if (!f)
+		die("cannot open file: %s", file);
+	Lines L = read_lines(f, file);
 	fclose(f);
 	return L;
 }
