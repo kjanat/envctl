@@ -95,6 +95,20 @@ jobs:
         if: matrix.target == 'linux-amd64'
         run: node --test tests/sbom-cli.mjs
 
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: matrix.target == 'linux-amd64'
+        with: { node-version: '24', package-manager-cache: false }
+      - name: Install wasi-sdk
+        if: matrix.target == 'linux-amd64'
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl --fail --silent --show-error --location --retry 3 --remote-name https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-35/wasi-sdk-35.0-x86_64-linux.tar.gz
+          echo "92848e3c1e3ba924d88489232ab916af7e7ff143ae9dd5f0e437ee0ba4e88d72  wasi-sdk-35.0-x86_64-linux.tar.gz" | sha256sum --check
+          tar -xzf wasi-sdk-35.0-x86_64-linux.tar.gz
+      - name: Test the Node-hosted Wasm CLI
+        if: matrix.target == 'linux-amd64'
+        run: make test-wasm WASI_CC="${RUNNER_TEMP}/wasi-sdk-35.0-x86_64-linux/bin/clang"
+
   # How users install envctl, each on a fresh checkout. Nothing is built there
   # yet, so the setup action's build from source really compiles.
   install:

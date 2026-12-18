@@ -93,6 +93,10 @@ export function createEditor(directory) {
 			const fd = openSync(temp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o600);
 			created = true;
 			try {
+				const staged = fstatSync(fd, { bigint: true });
+				if (staged.uid !== edit.stat.uid || staged.gid !== edit.stat.gid) {
+					throw new Error("could not preserve original ownership");
+				}
 				writeFileSync(fd, bytes);
 				const mode = edit.stat.mode & modeMask;
 				fchmodSync(fd, Number(mode));

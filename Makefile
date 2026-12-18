@@ -121,6 +121,7 @@ WASI_CC ?= clang
 WASI_SYSROOT ?=
 WASM_CFLAGS ?= -O2 -Wall -Wextra -Werror -Wpedantic -Wshadow -std=c11 -Isrc
 WASM_BIN := distribution/wasi/envctl.wasm
+WASM_BUILD_STAMP := obj/wasi/.build-configuration
 
 .PHONY: all clean install fmt format test man wasm test-wasm FORCE
 .PHONY: release-binaries check-release-binaries checksums sbom
@@ -129,7 +130,12 @@ all: $(BIN)
 
 wasm: $(WASM_BIN)
 
-$(WASM_BIN): $(SRCS) $(wildcard src/*.h) $(STAMP) Makefile
+$(WASM_BUILD_STAMP): FORCE
+	@mkdir -p "$(@D)"
+	@printf '%s\n' $(call shell_quote,$(WASI_CC)) $(call shell_quote,$(WASI_SYSROOT)) $(call shell_quote,$(WASM_CFLAGS)) > "$@.tmp"
+	@if cmp -s "$@.tmp" "$@"; then rm -f "$@.tmp"; else mv -f "$@.tmp" "$@"; fi
+
+$(WASM_BIN): $(SRCS) $(wildcard src/*.h) $(STAMP) $(WASM_BUILD_STAMP) Makefile
 	$(WASI_CC) --target=wasm32-wasip1 $(if $(WASI_SYSROOT),--sysroot="$(WASI_SYSROOT)") $(WASM_CFLAGS) \
 		-DENVCTL_VERSION='"$(VERSION)"' -DENVCTL_HOST_EDIT -Wl,--strip-all $(SRCS) -o $@
 
