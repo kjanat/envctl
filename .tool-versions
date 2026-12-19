@@ -1,4 +1,4 @@
-bun                      1.4
+bun                      1.5.0
 cargo:rshellcheck        1
 github:kjanat/kprint     0.65
 github:kjanat/runner     0.28
