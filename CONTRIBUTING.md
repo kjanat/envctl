@@ -41,7 +41,7 @@ or as `ENVCTL`:
 
 ```sh
 bash tests/run.sh ./envctl
-ENVCTL=dist/envctl-linux-amd64 bash tests/completions.sh
+ENVCTL=dist/envctl-linux-amd64 ./tests/completions.sh
 ```
 
 A case is a set of `%% <name>` sections. `args` holds one argv element per line,
@@ -92,10 +92,12 @@ exists for.
 
 It drives bash, zsh, and fish, and fails when one of them is missing rather than
 skipping it. `COMPLETIONS_SHELLS` narrows the set, which is how Windows CI runs
-it with bash alone:
+it with bash alone and macOS CI with zsh and fish. The completion harness
+uses zsh on macOS (defaulting to zsh and fish) and bash elsewhere (defaulting
+to all three); each driver still runs the actual shell whose completions it tests.
 
 ```sh
-COMPLETIONS_SHELLS=bash bash tests/completions.sh ./envctl
+COMPLETIONS_SHELLS=bash ./tests/completions.sh ./envctl
 ```
 
 The final line names the shells it drove, so a green run says what it covered.

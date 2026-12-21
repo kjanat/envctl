@@ -39,8 +39,8 @@ jobs:
       fail-fast: false # pretty-yaml-ignore
       matrix:
         include:
-          - { target: darwin-amd64,  runner: macos-26-intel,   brew: bash      }
-          - { target: darwin-arm64,  runner: macos-26,         brew: bash      }
+          - { target: darwin-amd64,  runner: macos-26-intel                 }
+          - { target: darwin-arm64,  runner: macos-26                       }
           - { target: linux-amd64,   runner: ubuntu-26.04,     apt: musl-tools }
           - { target: linux-arm64,   runner: ubuntu-26.04-arm, apt: musl-tools }
           - { target: windows-amd64, runner: windows-latest                    }
@@ -53,21 +53,16 @@ jobs:
       ${{ insert }}: ${{ matrix }}
       # A pull request's dry run is a prerelease, so it moves no image tags.
       VERSION: &version ${{ inputs.version || (github.event_name == 'pull_request' && format('v0.0.0-pr.{0}', github.event.number)) || github.ref_name }}
-      COMPLETIONS_SHELLS: bash # zsh and fish completions are checked in CI.
+      COMPLETIONS_SHELLS: ${{ startsWith(matrix.target, 'darwin-') && 'zsh' || 'bash' }} # Full shell coverage in CI.
     # FreeBSD's steps run inside its VM.
-    defaults: { run: { shell: "${{ matrix.freebsd && 'freebsd {0}' || 'bash' }}" } }
+    defaults: { run: { shell: "${{ matrix.freebsd && 'freebsd {0}' || (startsWith(matrix.target, 'darwin-') && 'zsh -f -e -o pipefail {0}' || 'bash') }}" } }
     steps:
       - &CO
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with: { persist-credentials: false }
-      - parallel:
-          - name: Install ${{ matrix.apt }}
-            if: matrix.apt != ''
-            run: sudo apt-get update && sudo apt-get install -y ${{ matrix.apt }}
-            # macOS ships bash 3.2, which cannot run tests/completions.sh.
-          - name: Install ${{ matrix.brew }}
-            if: matrix.brew != ''
-            run: brew install ${{ matrix.brew }}
+      - name: Install ${{ matrix.apt }}
+        if: matrix.apt != ''
+        run: sudo apt-get update && sudo apt-get install -y ${{ matrix.apt }}
       - name: Keep temporary files on the D drive
         if: runner.os == 'Windows'
         run: |

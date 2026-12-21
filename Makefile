@@ -180,7 +180,7 @@ test: $(BIN) $(MANGEN)
 	@rm -f "$(MAN1).gen"
 	@bash tests/run.sh "$(CURDIR)/$(BIN)"
 	@bash tests/roundtrip.sh "$(CURDIR)/$(BIN)"
-	@bash tests/completions.sh "$(CURDIR)/$(BIN)"
+	@tests/completions.sh "$(CURDIR)/$(BIN)"
 
 # ---------------------------------------------------------------------------
 # release artifacts — one compile of all sources per platform triple
@@ -200,7 +200,7 @@ dist-$1: $(DIST)/envctl-$1$5
 check-dist-$1: dist-$1
 	node .github/check-artifact.mjs "$(DIST)/envctl-$1$5" "$$(VERSION)"
 	.github/build-info.sh "$(DIST)/envctl-$1$5" $$($2)
-	@for suite in run roundtrip completions; do bash "tests/$$$$suite.sh" "$(DIST)/envctl-$1$5" || exit 1; done
+	@for suite in run roundtrip completions; do "tests/$$$$suite.sh" "$(DIST)/envctl-$1$5" || exit 1; done
 endef
 
 $(eval $(call release,linux-amd64,LINUX_AMD64_CC,,-static -s,))

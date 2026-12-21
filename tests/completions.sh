@@ -1,16 +1,32 @@
-#!/usr/bin/env bash
+#!/bin/sh
+# Use the platform's native modern shell for the harness, not for the drivers.
+if [ -z "${ENVCTL_COMPLETIONS_REEXEC-}" ]; then
+	case $(uname -s) in
+		Darwin) interpreter=/bin/zsh ;;
+		*) interpreter=bash ;;
+	esac
+	exec env ENVCTL_COMPLETIONS_REEXEC=1 "$interpreter" "$0" "$@"
+fi
+unset ENVCTL_COMPLETIONS_REEXEC
+
+if [ -n "${ZSH_VERSION-}" ]; then
+	emulate ksh
+else
+	((BASH_VERSINFO[0] >= 4)) || {
+		echo "completions.sh needs bash 4 or newer, this is ${BASH_VERSION}" >&2
+		exit 2
+	}
+fi
 # Asks each shell what it would offer, and the binary whether that is valid.
 # Reading the generated scripts cannot catch an emitter that puts correct data
 # in a place the shell applies too widely, which is the defect this exists for.
 set -u
 
-# mapfile and associative arrays are bash 4, and macOS ships 3.2.
-((BASH_VERSINFO[0] >= 4)) || {
-	echo "completions.sh needs bash 4 or newer, this is ${BASH_VERSION}" >&2
-	exit 2
-}
-
-read -ra shells <<<"${COMPLETIONS_SHELLS:-bash zsh fish}"
+if [ -n "${ZSH_VERSION-}" ]; then
+	read -rA shells <<<"${COMPLETIONS_SHELLS:-zsh fish}"
+else
+	read -ra shells <<<"${COMPLETIONS_SHELLS:-bash zsh fish}"
+fi
 ((${#shells[@]})) || {
 	echo 'COMPLETIONS_SHELLS is empty, so no shell would be checked' >&2
 	exit 2
@@ -53,26 +69,34 @@ awk '
 	/^$/         { in_cmd = 0 }
 	in_cmd && /^  [a-z]/ { print $1 }
 ' "${help_out}" >"${work}/commands"
-mapfile -t commands <"${work}/commands"
+command_names=()
+while IFS= read -r command; do
+	command_names+=("${command}")
+done <"${work}/commands"
 
 awk '
 	/^Flags:/ { in_flag = 1; next }
 	/^$/      { in_flag = 0 }
 	in_flag && /^  --/ { print $1 }
 ' "${help_out}" >"${work}/flags"
-mapfile -t flags <"${work}/flags"
+flags=()
+while IFS= read -r flag; do
+	flags+=("${flag}")
+done <"${work}/flags"
 
 sed -n 's/^Aliases: //p' "${help_out}" >"${work}/aliasline"
 tr ',' '\n' <"${work}/aliasline" >"${work}/aliassplit"
 tr -d ' ' <"${work}/aliassplit" >"${work}/aliastrim"
 sed 's/=/ /' <"${work}/aliastrim" >"${work}/aliases"
 declare -A alias_of=()
+alias_names=()
 while read -r a c; do
 	[[ -n ${a} ]] || continue
 	alias_of[${a}]=${c}
+	alias_names+=("${a}")
 done <"${work}/aliases"
 
-((${#commands[@]} >= 5)) || {
+((${#command_names[@]} >= 5)) || {
 	echo "could not read the command list from --help" >&2
 	exit 2
 }
@@ -129,12 +153,13 @@ bash_offers() {
 
 fish_offers() {
 	local script=$1 line=$2
-	fish -c "source ${script}; complete -C ${line@Q}" >"${work}/fish.raw" 2>/dev/null
+	fish -c 'source "$argv[1]"; complete -C "$argv[2]"' "${script}" "${line}" >"${work}/fish.raw" 2>/dev/null
 	cut -f 1 <"${work}/fish.raw"
 }
 
 zsh_render() {
-	local script=$1 line=$2
+	local script=$1 line=$2 quoted_line
+	quoted_line=$(printf '%q' "${line}")
 	zsh -f -c "
 		zmodload zsh/zpty || exit 1
 		zpty c 'zsh -f -i'
@@ -146,7 +171,7 @@ zsh_render() {
 			sleep 0.1
 		done
 		[[ \$buf == *'READY% '* ]] || { print -u2 'zpty setup failed'; exit 1 }
-		zpty -w -n c ${line@Q}\$'\t'
+		zpty -w -n c ${quoted_line}\$'\t'
 		buf=
 		quiet=0
 		for i in {1..100}; do
@@ -166,8 +191,9 @@ zsh_render() {
 	" >"${work}/zsh.raw" 2>"${work}/zsh.err"
 	# The redrawn prompt line runs into the last candidate, so break it apart
 	# before anything looks for a candidate as a whole word.
-	sed -e 's/\x1b\[[0-9;]*[a-zA-Z]//g' -e 's/\x1b[<>=]//g' -e 's/\r//g' \
-		-e 's/envctl /\nenvctl /g' <"${work}/zsh.raw"
+	sed -e $'s/\033\\[[0-9;]*[a-zA-Z]//g' -e $'s/\033[<>=]//g' -e $'s/\r//g' \
+		-e 's/envctl /\
+envctl /g' <"${work}/zsh.raw"
 }
 
 # ---------------------------------------------------------------------------
@@ -245,7 +271,7 @@ run_shell() {
 	[[ ${shell} == zsh ]] && zsh_render "${script}" "envctl -" >/dev/null
 
 	# Every command, plus each alias, which must offer what its command offers.
-	local -a words=("${commands[@]}" "${!alias_of[@]}")
+	local -a words=("${command_names[@]}" "${alias_names[@]}")
 	local word
 	for word in "${words[@]}"; do
 		cmd=${alias_of[${word}]:-${word}}
@@ -276,7 +302,7 @@ run_shell() {
 
 	# A flag that enumerates values must offer them after its "=", in every
 	# command that accepts it and before any command word.
-	for cmd in "${commands[@]}" ""; do
+	for cmd in "${command_names[@]}" ""; do
 		if [[ -n ${cmd} ]]; then
 			value_flags_for "${cmd}" >"${work}/vflags"
 		else

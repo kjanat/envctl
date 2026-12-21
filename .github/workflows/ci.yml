@@ -16,14 +16,14 @@ jobs:
       # pretty-yaml-ignore
       matrix:
         include:
-          - { runner: macos-26,       target: darwin-arm64,  brew: fish bash          }
+          - { runner: macos-26,       target: darwin-arm64,  brew: fish, shells: zsh fish }
           - { runner: ubuntu-26.04,   target: linux-amd64,   apt: zsh fish musl-tools }
           - { runner: windows-latest, target: windows-amd64, shells: bash             }
           # FreeBSD runs in a VM on Linux, with what pkg installs; its make is not GNU make.
           - { runner: ubuntu-26.04, target: freebsd-amd64, freebsd: "13.5", pkg: gmake bash zsh fish node24, gnumake: gmake }
     env: { COMPLETIONS_SHELLS: "${{ matrix.shells || 'bash zsh fish' }}" }
     # FreeBSD's steps run inside its VM.
-    defaults: { run: { shell: "${{ matrix.freebsd && 'freebsd {0}' || 'bash' }}" } }
+    defaults: { run: { shell: "${{ matrix.freebsd && 'freebsd {0}' || (startsWith(matrix.target, 'darwin-') && 'zsh -f -e -o pipefail {0}' || 'bash') }}" } }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with: { fetch-depth: 0 }
@@ -33,7 +33,7 @@ jobs:
             if: matrix.apt != ''
             run: sudo apt-get update && sudo apt-get install -y ${{ matrix.apt }}
           - name: Install ${{ matrix.brew }}
-            if: matrix.brew != '' # bash 3.2 ships with macOS and cannot run tests/completions.sh.
+            if: matrix.brew != ''
             run: brew untap aws/tap && brew install ${{ matrix.brew }}
       - name: Keep temporary files on the D drive
         if: runner.os == 'Windows'
