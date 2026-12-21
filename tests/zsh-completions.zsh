@@ -28,7 +28,9 @@ _probe_end() {
 	CURSOR=0
 }
 zle -N _probe_end
-bindkey '^X^T' _probe_end
+# Use an escape sequence rather than a control character such as Ctrl-T,
+# which BSD's terminal line discipline consumes as VSTATUS (SIGINFO).
+bindkey $'\033[99~' _probe_end
 PS1='ENVCTL_READY> '
 INIT
 zpty -w completion "source ${(q)work}/zsh.init ${(q)script}"
@@ -62,8 +64,9 @@ while IFS= read -r line; do
 	((++number))
 	# Tab performs the normal completion. The next widget refreshes the
 	# display, emits the end marker and clears the line for the next probe.
-	zpty -w -n completion "$line"$'\t\030\024'
+	zpty -w -n completion "$line"$'\t\033[99~'
 	if ! read_frame ENVCTL_PROBE_DONE; then
+		print -u2 -r -- "probe ${number}: ${line}"
 		print -r -- "$REPLY" > "${work}/zsh.raw"
 		exit 1
 	fi
