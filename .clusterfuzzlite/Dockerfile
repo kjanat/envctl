@@ -1,4 +1,4 @@
-FROM gcr.io/oss-fuzz-base/base-builder:v1@sha256:2fb9c9e5323757d0ebc4e4c1a6f8a32207282e699baffb1c993fc7e84af87bc9
+FROM gcr.io/oss-fuzz-base/base-builder:v1@sha256:668f653cc4918e950683f01e2b7d989b7809b708e138e8f3d835bf01939ccca0
 COPY . $SRC/envctl
 WORKDIR $SRC/envctl
 COPY .clusterfuzzlite/build.sh $SRC/
