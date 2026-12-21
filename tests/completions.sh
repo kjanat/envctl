@@ -123,38 +123,54 @@ for f in "${flags[@]}"; do
 	[[ ${out} == *" takes "* && ${out} != *"takes no value"* ]] || continue
 	flag_values[${f}]=$(sed -e 's/.* takes //' -e 's/, or / /' -e 's/ or / /' -e 's/,/ /g' <<<"${out}")
 done
-flag_under_test=
-
-valid_flags_for() {
-	local cmd=$1 f
+# Every command/flag pair is independent of the shell and probe context.
+# Keep the parser as the oracle, but ask each question only once per suite.
+declare -A valid_flags=() first_flag=()
+for cmd in "${command_names[@]}"; do
+	valid_flags[${cmd}]=$'\n'
+	first_flag[${cmd}]=
 	for f in "${flags[@]}"; do
-		parser_accepts "${cmd}" "${f}" && printf '%s\n' "${f}"
+		if parser_accepts "${cmd}" "${f}"; then
+			valid_flags[${cmd}]+=${f}$'\n'
+			[[ -n ${first_flag[${cmd}]} ]] || first_flag[${cmd}]=${f}
+		fi
 	done
-}
+done
 
 # ---------------------------------------------------------------------------
 # Drivers, one per shell
 # ---------------------------------------------------------------------------
 
+# All drivers take newline-delimited command lines on stdin and write one
+# numbered result per probe. Bash and Fish can source the script just once.
 bash_offers() {
-	local script=$1 line=$2
 	bash --norc --noprofile -c '
-		source "$1" >/dev/null 2>&1
-		COMP_LINE=$2
-		COMP_POINT=${#COMP_LINE}
-		read -ra COMP_WORDS <<<"$2"
-		[[ $2 == *" " ]] && COMP_WORDS+=("")
-		COMP_CWORD=$(( ${#COMP_WORDS[@]} - 1 ))
-		COMPREPLY=()
-		_envctl >/dev/null 2>&1
-		printf "%s\n" ${COMPREPLY+"${COMPREPLY[@]}"}
-	' _ "${script}" "${line}" 2>/dev/null
+		source "$1" >/dev/null || exit 1
+		i=0
+		while IFS= read -r line; do
+			((++i))
+			COMP_LINE=$line
+			COMP_POINT=${#COMP_LINE}
+			read -ra COMP_WORDS <<<"$line"
+			[[ $line == *" " ]] && COMP_WORDS+=("")
+			COMP_CWORD=$(( ${#COMP_WORDS[@]} - 1 ))
+			COMPREPLY=()
+			_envctl >/dev/null
+			printf "%s\n" ${COMPREPLY+"${COMPREPLY[@]}"} >"$2/bash.$i.raw"
+		done
+	' _ "$1" "${work}"
 }
 
 fish_offers() {
-	local script=$1 line=$2
-	fish -c 'source "$argv[1]"; complete -C "$argv[2]"' "${script}" "${line}" >"${work}/fish.raw" 2>/dev/null
-	cut -f 1 <"${work}/fish.raw"
+	fish -c '
+		source "$argv[1]"; or exit 1
+		set -l i 0
+		while read -l line
+			set i (math $i + 1)
+			complete -C "$line" | string replace -r "\t.*" "" >"$argv[2]/fish.$i.raw"
+		end
+		exit 0
+	' "$1" "${work}"
 }
 
 zsh_normalize() {
@@ -171,14 +187,14 @@ envctl /g' "$1"
 
 # A candidate set must contain every valid flag and no invalid one.
 check_exact() {
-	local shell=$1 context=$2 cmd=$3 got=$4 want f
-	want=$(valid_flags_for "${cmd}")
+	local shell=$1 context=$2 cmd=$3 got=$4 f
+	got=$'\n'${got}$'\n'
 	for f in "${flags[@]}"; do
-		if grep -qxF -- "${f}" <<<"${want}"; then
-			grep -qxF -- "${f}" <<<"${got}" \
+		if [[ ${valid_flags[${cmd}]} == *$'\n'"${f}"$'\n'* ]]; then
+			[[ ${got} == *$'\n'"${f}"$'\n'* ]] \
 				|| fail "${shell}: [${context}] does not offer ${f}, which ${cmd} accepts"
 		else
-			grep -qxF -- "${f}" <<<"${got}" \
+			[[ ${got} == *$'\n'"${f}"$'\n'* ]] \
 				&& fail "${shell}: [${context}] offers ${f}, which ${cmd} rejects"
 		fi
 	done
@@ -187,10 +203,9 @@ check_exact() {
 # zsh renders a menu rather than a list, so assert the property that broke:
 # nothing invalid appears, and something valid does.
 check_rendered() {
-	local shell=$1 context=$2 cmd=$3 got=$4 want f seen=0
-	want=$(valid_flags_for "${cmd}")
+	local shell=$1 context=$2 cmd=$3 got=$4 f seen=0
 	for f in "${flags[@]}"; do
-		if grep -qxF -- "${f}" <<<"${want}"; then
+		if [[ ${valid_flags[${cmd}]} == *$'\n'"${f}"$'\n'* ]]; then
 			grep -qw -- "${f}" <<<"${got}" && seen=1
 		else
 			grep -qw -- "${f}" <<<"${got}" \
@@ -208,24 +223,17 @@ keep_first_fail() {
 
 # Every value a flag enumerates must be offered after its "=", and nothing else.
 check_values() {
-	local shell=$1 context=$2 got=$3 spec=$4 v
+	local shell=$1 context=$2 got=$3 flag=$4 spec=$5 v
+	got=$'\n'${got}$'\n'
 	for v in ${spec}; do
-		grep -qxF -- "${v}" <<<"${got}" \
-			|| grep -qxF -- "${flag_under_test}=${v}" <<<"${got}" \
+		[[ ${got} == *$'\n'"${v}"$'\n'* ]] \
+			|| [[ ${got} == *$'\n'"${flag}=${v}"$'\n'* ]] \
 			|| fail "${shell}: [${context}] does not offer ${v}"
 	done
 }
 
-value_flags_for() {
-	local cmd=$1 i
-	for ((i = 0; i < ${#flags[@]}; i++)); do
-		[[ -n ${flag_values[${flags[i]}]:-} ]] || continue
-		parser_accepts "${cmd}" "${flags[i]}" && printf '%s\n' "${flags[i]}"
-	done
-}
-
 run_shell() {
-	local shell=$1 script=${work}/script.$1 cmd first ctx got vflag v f
+	local shell=$1 script=${work}/script.$1 cmd first ctx got vflag v
 	local -i before=${failed} pre=0
 	command -v "${shell}" >/dev/null 2>&1 || {
 		fail "${shell}: not installed, so nothing it offers was checked"
@@ -235,89 +243,66 @@ run_shell() {
 		fail "${shell}: generating the script failed"
 		return
 	}
-	# Batch Zsh probes so the PTY and compinit are initialized once.
-	local -a zsh_contexts=() zsh_commands=() zsh_values=()
+	# Build the same probe plan for each shell.
+	local -a contexts=() probe_commands=() values=()
 
 	# Every command, plus each alias, which must offer what its command offers.
 	local -a words=("${command_names[@]}" "${alias_names[@]}")
 	local word
 	for word in "${words[@]}"; do
 		cmd=${alias_of[${word}]:-${word}}
-		valid_flags_for "${cmd}" >"${work}/valid"
-		first=$(head -n 1 "${work}/valid")
+		first=${first_flag[${cmd}]}
 
 		for ctx in "envctl ${word} -" "envctl ${word} ${first} -"; do
 			[[ -z ${first} && ${ctx} == *"${word}  -" ]] && continue
-			case ${shell} in
-				bash)
-					got=$(bash_offers "${script}" "${ctx}")
-					check_exact "${shell}" "${ctx}" "${cmd}" "${got}"
-					;;
-				fish)
-					got=$(fish_offers "${script}" "${ctx}")
-					check_exact "${shell}" "${ctx}" "${cmd}" "${got}"
-					;;
-				zsh)
-					zsh_contexts+=("${ctx}")
-					zsh_commands+=("${cmd}")
-					zsh_values+=("")
-					;;
-				*) fail "unknown shell ${shell}" ;;
-			esac
+			contexts+=("${ctx}")
+			probe_commands+=("${cmd}")
+			values+=("")
 		done
 	done
 
 	# A flag that enumerates values must offer them after its "=", in every
 	# command that accepts it and before any command word.
 	for cmd in "${command_names[@]}" ""; do
-		if [[ -n ${cmd} ]]; then
-			value_flags_for "${cmd}" >"${work}/vflags"
-		else
-			: >"${work}/vflags"
-			for f in "${flags[@]}"; do
-				[[ -n ${flag_values[${f}]:-} ]] && printf '%s\n' "${f}" >>"${work}/vflags"
-			done
-		fi
-		while read -r vflag; do
-			[[ -n ${vflag} ]] || continue
-			flag_under_test=${vflag}
+		for vflag in "${flags[@]}"; do
+			[[ -n ${flag_values[${vflag}]:-} ]] || continue
+			if [[ -n ${cmd} && ${valid_flags[${cmd}]} != *$'\n'"${vflag}"$'\n'* ]]; then
+				continue
+			fi
 			ctx="envctl ${cmd:+${cmd} }${vflag}="
-			case ${shell} in
-				bash)
-					got=$(bash_offers "${script}" "${ctx}")
-					check_values "${shell}" "${ctx}" "${got}" "${flag_values[${vflag}]}"
-					;;
-				fish)
-					got=$(fish_offers "${script}" "${ctx}")
-					check_values "${shell}" "${ctx}" "${got}" "${flag_values[${vflag}]}"
-					;;
-				zsh)
-					zsh_contexts+=("${ctx}")
-					zsh_commands+=("${cmd}")
-					zsh_values+=("${vflag}")
-					;;
-				*) fail "unknown shell ${shell}" ;;
-			esac
-		done <"${work}/vflags"
+			contexts+=("${ctx}")
+			probe_commands+=("${cmd}")
+			values+=("${vflag}")
+		done
 	done
 
-	if [[ ${shell} == zsh ]]; then
-		local -i i
-		local raw
-		printf '%s\n' "${zsh_contexts[@]}" >"${work}/zsh.probes"
-		if ! zsh -f "$(dirname "$0")/zsh-completions.zsh" "${script}" "${work}" \
-			<"${work}/zsh.probes" 2>"${work}/zsh.err"; then
-			fail "zsh: completion driver failed"
-			[[ ! -e ${work}/zsh.raw ]] || od -c <"${work}/zsh.raw"
-			cat "${work}/zsh.err"
-			return
+	printf '%s\n' "${contexts[@]}" >"${work}/${shell}.probes"
+	local -a driver
+	case ${shell} in
+		bash) driver=(bash_offers "${script}") ;;
+		fish) driver=(fish_offers "${script}") ;;
+		zsh) driver=(zsh -f "$(dirname "$0")/zsh-completions.zsh" "${script}" "${work}") ;;
+		*) fail "unknown shell ${shell}"; return ;;
+	esac
+	if ! "${driver[@]}" <"${work}/${shell}.probes" 2>"${work}/${shell}.err"; then
+		fail "${shell}: completion driver failed"
+		[[ ! -e ${work}/${shell}.raw ]] || od -c <"${work}/${shell}.raw"
+		cat "${work}/${shell}.err"
+		return
+	fi
+	local -i i
+	local raw
+	for ((i = 0; i < ${#contexts[@]}; i++)); do
+		ctx=${contexts[i]}
+		cmd=${probe_commands[i]}
+		vflag=${values[i]}
+		raw=${work}/${shell}.$((i + 1)).raw
+		if [[ ! -f ${raw} ]]; then
+			fail "${shell}: [${ctx}] missing probe result"
+			continue
 		fi
-		for ((i = 0; i < ${#zsh_contexts[@]}; i++)); do
-			ctx=${zsh_contexts[i]}
-			cmd=${zsh_commands[i]}
-			vflag=${zsh_values[i]}
-			raw=${work}/zsh.$((i + 1)).raw
-			pre=${failed}
+		pre=${failed}
+		if [[ ${shell} == zsh ]]; then
 			got=$(zsh_normalize "${raw}") || {
 				fail "zsh: [${ctx}] missing terminal frame"
 				continue
@@ -331,12 +316,20 @@ run_shell() {
 				done
 			fi
 			keep_first_fail "${pre}" "${raw}"
-		done
-		# Keep the raw bytes from the first mismatch rather than a later probe.
-		if ((failed > before)) && [[ -e ${work}/zsh.firstfail ]]; then
-			printf '  --- pty output behind the first mismatch ---\n'
-			od -c <"${work}/zsh.firstfail"
+		else
+			got=$(<"${raw}")
+			if [[ -z ${vflag} ]]; then
+				check_exact "${shell}" "${ctx}" "${cmd}" "${got}"
+			else
+				check_values "${shell}" "${ctx}" "${got}" "${vflag}" "${flag_values[${vflag}]}"
+			fi
 		fi
+	done
+
+	# Keep the raw bytes from the first mismatch rather than a later probe.
+	if [[ ${shell} == zsh ]] && ((failed > before)) && [[ -e ${work}/zsh.firstfail ]]; then
+		printf '  --- pty output behind the first mismatch ---\n'
+		od -c <"${work}/zsh.firstfail"
 	fi
 }
 
