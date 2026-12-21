@@ -5,7 +5,7 @@ defaults: { run: { shell: bash } }
 env: { RUNNER_SOURCE: make }
 jobs:
   build:
-    name: ${{ matrix.freebsd && format('FreeBSD {0}', matrix.freebsd) || matrix.runner }}
+    name: ${{ case(matrix.freebsd == '', matrix.runner, format('FreeBSD {0}', matrix.freebsd)) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     cancel-timeout-minutes: 1
@@ -16,14 +16,14 @@ jobs:
       # pretty-yaml-ignore
       matrix:
         include:
-          - { runner: macos-26,       target: darwin-arm64,  brew: fish, shells: zsh fish }
-          - { runner: ubuntu-26.04,   target: linux-amd64,   apt: zsh fish musl-tools     }
-          - { runner: windows-latest, target: windows-amd64, shells: bash                 }
+          - { runner: macos-26,       target: darwin-arm64,  brew: fish,               shells: zsh fish                      }
+          - { runner: ubuntu-26.04,   target: linux-amd64,   apt: zsh fish musl-tools                                        }
+          - { runner: windows-latest, target: windows-amd64,                           shells: bash                          }
           # FreeBSD runs in a VM on Linux, with what pkg installs; its make is not GNU make.
-          - { runner: ubuntu-26.04, target: freebsd-amd64, freebsd: "13.5", pkg: gmake bash zsh fish node24, gnumake: gmake }
+          - { runner: ubuntu-26.04,  target: freebsd-amd64, freebsd: "13.5", pkg: gmake bash zsh fish node24, gnumake: gmake }
     env: { COMPLETIONS_SHELLS: "${{ matrix.shells || 'bash zsh fish' }}" }
     # FreeBSD's steps run inside its VM.
-    defaults: { run: { shell: "${{ matrix.freebsd && 'freebsd {0}' || (startsWith(matrix.target, 'darwin-') && 'zsh -f -e -o pipefail {0}' || 'bash') }}" } }
+    defaults: { run: { shell: "${{ case(startsWith(matrix.target, 'freebsd-'), 'freebsd {0}', startsWith(matrix.runner, 'macos-'), 'zsh -f -e -o pipefail {0}', 'bash') }}" } }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with: { fetch-depth: 0 }
