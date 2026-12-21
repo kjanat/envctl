@@ -157,43 +157,12 @@ fish_offers() {
 	cut -f 1 <"${work}/fish.raw"
 }
 
-zsh_render() {
-	local script=$1 line=$2 quoted_line
-	quoted_line=$(printf '%q' "${line}")
-	zsh -f -c "
-		zmodload zsh/zpty || exit 1
-		zpty c 'zsh -f -i'
-		zpty -w c \"PS1='READY%% '; autoload -Uz compinit; compinit -u -d ${work}/zcompdump; source ${script}\"
-		buf=
-		for i in {1..100}; do
-			zpty -r -t c line 2>/dev/null && buf+=\$line
-			[[ \$buf == *'READY% '* ]] && break
-			sleep 0.1
-		done
-		[[ \$buf == *'READY% '* ]] || { print -u2 'zpty setup failed'; exit 1 }
-		zpty -w -n c ${quoted_line}\$'\t'
-		buf=
-		quiet=0
-		for i in {1..100}; do
-			if zpty -r -t c line 2>/dev/null; then
-				buf+=\$line
-				quiet=0
-			else
-				[[ -n \$buf ]] && (( ++quiet ))
-				if (( quiet >= 30 )) || { (( quiet >= 10 )) && [[ \$buf == *\$'\n'* ]] }; then
-					break
-				fi
-			fi
-			sleep 0.1
-		done
-		zpty -d c
-		print -r -- \$buf
-	" >"${work}/zsh.raw" 2>"${work}/zsh.err"
+zsh_normalize() {
 	# The redrawn prompt line runs into the last candidate, so break it apart
 	# before anything looks for a candidate as a whole word.
 	sed -e $'s/\033\\[[0-9;]*[a-zA-Z]//g' -e $'s/\033[<>=]//g' -e $'s/\r//g' \
 		-e 's/envctl /\
-envctl /g' <"${work}/zsh.raw"
+envctl /g' "$1"
 }
 
 # ---------------------------------------------------------------------------
@@ -231,10 +200,10 @@ check_rendered() {
 	((seen)) || fail "${shell}: [${context}] offered none of ${cmd}'s flags"
 }
 
-# Keep the pty bytes behind the first zsh mismatch; later ones overwrite the file.
+# Keep the PTY bytes behind the first Zsh mismatch for diagnostics.
 keep_first_fail() {
 	((failed > $1)) || return 0
-	[[ -e ${work}/zsh.firstfail ]] || cp "${work}/zsh.raw" "${work}/zsh.firstfail"
+	[[ -e ${work}/zsh.firstfail ]] || cp "$2" "${work}/zsh.firstfail"
 }
 
 # Every value a flag enumerates must be offered after its "=", and nothing else.
@@ -266,9 +235,8 @@ run_shell() {
 		fail "${shell}: generating the script failed"
 		return
 	}
-	# zsh loads _arguments and its helpers from disk on the first completion in a
-	# fresh shell, which outruns the read deadline on a cold cache.
-	[[ ${shell} == zsh ]] && zsh_render "${script}" "envctl -" >/dev/null
+	# Batch Zsh probes so the PTY and compinit are initialized once.
+	local -a zsh_contexts=() zsh_commands=() zsh_values=()
 
 	# Every command, plus each alias, which must offer what its command offers.
 	local -a words=("${command_names[@]}" "${alias_names[@]}")
@@ -290,10 +258,9 @@ run_shell() {
 					check_exact "${shell}" "${ctx}" "${cmd}" "${got}"
 					;;
 				zsh)
-					pre=${failed}
-					got=$(zsh_render "${script}" "${ctx}")
-					check_rendered zsh "${ctx}" "${cmd}" "${got}"
-					keep_first_fail "${pre}"
+					zsh_contexts+=("${ctx}")
+					zsh_commands+=("${cmd}")
+					zsh_values+=("")
 					;;
 				*) fail "unknown shell ${shell}" ;;
 			esac
@@ -325,25 +292,51 @@ run_shell() {
 					check_values "${shell}" "${ctx}" "${got}" "${flag_values[${vflag}]}"
 					;;
 				zsh)
-					pre=${failed}
-					got=$(zsh_render "${script}" "${ctx}")
-					for v in ${flag_values[${vflag}]}; do
-						grep -qw -- "${v}" <<<"${got}" \
-							|| fail "zsh: [${ctx}] does not offer ${v}"
-					done
-					keep_first_fail "${pre}"
+					zsh_contexts+=("${ctx}")
+					zsh_commands+=("${cmd}")
+					zsh_values+=("${vflag}")
 					;;
 				*) fail "unknown shell ${shell}" ;;
 			esac
 		done <"${work}/vflags"
 	done
 
-	# A zsh mismatch is as often the pty driver as the script, so show the bytes.
-	if [[ ${shell} == zsh ]] && ((failed > before)) && [[ -e ${work}/zsh.firstfail ]]; then
-		printf '  --- pty output behind the first mismatch ---\n'
-		od -c <"${work}/zsh.firstfail"
-		printf '  --- zsh stderr, last render ---\n'
-		cat "${work}/zsh.err"
+	if [[ ${shell} == zsh ]]; then
+		local -i i
+		local raw
+		printf '%s\n' "${zsh_contexts[@]}" >"${work}/zsh.probes"
+		if ! zsh -f "$(dirname "$0")/zsh-completions.zsh" "${script}" "${work}" \
+			<"${work}/zsh.probes" 2>"${work}/zsh.err"; then
+			fail "zsh: completion driver failed"
+			[[ ! -e ${work}/zsh.raw ]] || od -c <"${work}/zsh.raw"
+			cat "${work}/zsh.err"
+			return
+		fi
+		for ((i = 0; i < ${#zsh_contexts[@]}; i++)); do
+			ctx=${zsh_contexts[i]}
+			cmd=${zsh_commands[i]}
+			vflag=${zsh_values[i]}
+			raw=${work}/zsh.$((i + 1)).raw
+			pre=${failed}
+			got=$(zsh_normalize "${raw}") || {
+				fail "zsh: [${ctx}] missing terminal frame"
+				continue
+			}
+			if [[ -z ${vflag} ]]; then
+				check_rendered zsh "${ctx}" "${cmd}" "${got}"
+			else
+				for v in ${flag_values[${vflag}]}; do
+					grep -qw -- "${v}" <<<"${got}" \
+						|| fail "zsh: [${ctx}] does not offer ${v}"
+				done
+			fi
+			keep_first_fail "${pre}" "${raw}"
+		done
+		# Keep the raw bytes from the first mismatch rather than a later probe.
+		if ((failed > before)) && [[ -e ${work}/zsh.firstfail ]]; then
+			printf '  --- pty output behind the first mismatch ---\n'
+			od -c <"${work}/zsh.firstfail"
+		fi
 	fi
 }
 
