@@ -17,8 +17,8 @@ jobs:
       matrix:
         include:
           - { runner: macos-26,       target: darwin-arm64,  brew: fish, shells: zsh fish }
-          - { runner: ubuntu-26.04,   target: linux-amd64,   apt: zsh fish musl-tools }
-          - { runner: windows-latest, target: windows-amd64, shells: bash             }
+          - { runner: ubuntu-26.04,   target: linux-amd64,   apt: zsh fish musl-tools     }
+          - { runner: windows-latest, target: windows-amd64, shells: bash                 }
           # FreeBSD runs in a VM on Linux, with what pkg installs; its make is not GNU make.
           - { runner: ubuntu-26.04, target: freebsd-amd64, freebsd: "13.5", pkg: gmake bash zsh fish node24, gnumake: gmake }
     env: { COMPLETIONS_SHELLS: "${{ matrix.shells || 'bash zsh fish' }}" }
