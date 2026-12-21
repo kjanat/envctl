@@ -55,27 +55,18 @@ jobs:
           prepare: pkg install -y ${{ matrix.pkg }}
           cache-after-prepare: true # Lets later runs skip the package downloads.
           debug-on-error: ${{ vars.DEBUG_ON_ERROR }} # Get a VNC link into a failed VM.
-      - run: run -s make:all
-        if: matrix.freebsd == ''
-        timeout-minutes: 10
+      # The test target already builds the development binary and man generator.
       - run: run -s make:test
         if: matrix.freebsd == ''
         timeout-minutes: 10
-        # make, not run: runner/run can't see targets created by $(eval)
-      - name: Build the ${{ matrix.target }} release binary
-        timeout-minutes: 10
-        run: ${{ matrix.gnumake || 'make' }} dist-${{ matrix.target }}
-      - name: Test the ${{ matrix.target }} release binary
+      # make, not run: runner/run can't see targets created by $(eval).
+      # check-dist also builds the artifact, so invoke make only once.
+      - name: Build and test the ${{ matrix.target }} release binary
         timeout-minutes: 10
         run: ${{ matrix.gnumake || 'make' }} check-dist-${{ matrix.target }}
       - uses: kjanat/actions-shells@c76f860357b0960cb5643c5165725935f4d2b241 # v0.3.0
         if: &windows runner.os == 'Windows'
-      - name: Build the ${{ matrix.target }} release binary with cl
-        if: *windows
-        timeout-minutes: 10
-        shell: actions-shell msvc {0}
-        run: make dist-${{ matrix.target }} WINDOWS_TOOLCHAIN=cl
-      - name: Test the ${{ matrix.target }} release binary built with cl
+      - name: Build and test the ${{ matrix.target }} release binary with cl
         if: *windows
         timeout-minutes: 10
         shell: actions-shell msvc {0}
