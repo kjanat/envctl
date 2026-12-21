@@ -80,47 +80,6 @@ fail_case() {
 	printf '  FAIL  %s\n' "${name}"
 }
 
-validate_sections() {
-	local file=$1 name=$2 line marker
-	local -i bad=0
-	while IFS= read -r line || [[ -n ${line} ]]; do
-		[[ ${line} == '%% '* ]] || continue
-		marker=${line#'%% '}
-		case ${marker} in
-			args | stdout | env | stdin-file | stdin-cmd | stdin | setenv | stdout-file | stdout-cmd | file | stderr | exit | mode | fifo-file) ;;
-			*)
-				fail_case "${name}"
-				printf '        unknown section: %s\n' "${marker}"
-				bad=1
-				;;
-		esac
-	done <"${file}"
-	return "${bad}"
-}
-
-# A section runs to the next "%% " marker.
-#
-# The blank line that separates it from that marker is layout,
-# so exactly one trailing blank is dropped.
-#
-# Write two to end a section with a real blank line.
-section() {
-	awk -v want="$2" '
-		/^%% / { sec = substr($0, 4); next }
-		sec == want { buf[n++] = $0 }
-		END {
-			if (n > 0 && buf[n - 1] == "")
-				n--
-			for (i = 0; i < n; i++)
-				print buf[i]
-		}
-	' "$1"
-}
-
-has_section() {
-	grep -qx "%% $2" "$1"
-}
-
 # Expectations are byte-exact, so every diff option that ignores whitespace, case,
 # blank lines or trailing CR is off limits here; -a keeps a readable diff when a
 # fixture looks binary, and -T keeps tab stops honest against the +/- column.
@@ -190,37 +149,40 @@ compare() {
 }
 
 run_case() {
-	local file=$1 name dir rc want_rc target
-	name=$(basename "${file}" .case) || return
-	validate_sections "${file}" "${name}" || return
+	local file=$1 name dir rc want_rc target line
+	name=${file##*/}
+	name=${name%.case}
 	dir=${work}/${name}
-	mkdir -p "${dir}" || return
+	if [[ -f ${dir}/.parse-errors ]]; then
+		fail_case "${name}"
+		while IFS= read -r line; do printf '        %s\n' "${line}"; done <"${dir}/.parse-errors"
+		return
+	fi
 
 	local -a argv=() envv=()
-	local line
-	section "${file}" args >"${dir}/.argv"
-	section "${file}" setenv >"${dir}/.setenv"
-	while IFS= read -r line; do argv+=("${line}"); done <"${dir}/.argv"
-	while IFS= read -r line; do envv+=("${line}"); done <"${dir}/.setenv"
+	if [[ -f ${dir}/.section.args ]]; then
+		while IFS= read -r line; do argv+=("${line}"); done <"${dir}/.section.args"
+	fi
+	if [[ -f ${dir}/.section.setenv ]]; then
+		while IFS= read -r line; do envv+=("${line}"); done <"${dir}/.section.setenv"
+	fi
 
 	local base=
-	if has_section "${file}" env; then
-		target=$(section "${file}" env)
-		base=$(basename "${target}")
+	if [[ -f ${dir}/.section.env ]]; then
+		target=$(<"${dir}/.section.env")
+		base=${target##*/}
 		cp "${fx}/${target}" "${dir}/${base}"
 	fi
 
 	local stdin=/dev/null
-	if has_section "${file}" stdin; then
-		section "${file}" stdin >"${dir}/.stdin"
-		stdin=${dir}/.stdin
-	elif has_section "${file}" stdin-file; then
+	if [[ -f ${dir}/.section.stdin ]]; then
+		stdin=${dir}/.section.stdin
+	elif [[ -f ${dir}/.section.stdin-file ]]; then
 		local rel
-		rel=$(section "${file}" stdin-file)
+		rel=$(<"${dir}/.section.stdin-file")
 		stdin=${fx}/${rel}
-	elif has_section "${file}" stdin-cmd; then
-		section "${file}" stdin-cmd >"${dir}/.stdincmd"
-		bash "${dir}/.stdincmd" >"${dir}/.stdin" || {
+	elif [[ -f ${dir}/.section.stdin-cmd ]]; then
+		bash "${dir}/.section.stdin-cmd" >"${dir}/.stdin" || {
 			fail_case "${name}"
 			printf '        stdin-cmd failed\n'
 			return
@@ -229,19 +191,19 @@ run_case() {
 	fi
 
 	local mode=plain
-	if has_section "${file}" mode; then
-		mode=$(section "${file}" mode)
+	if [[ -f ${dir}/.section.mode ]]; then
+		mode=$(<"${dir}/.section.mode")
 	fi
 	want_rc=0
-	if has_section "${file}" exit; then
-		want_rc=$(section "${file}" exit)
+	if [[ -f ${dir}/.section.exit ]]; then
+		want_rc=$(<"${dir}/.section.exit")
 	fi
 
 	if [[ ${mode} == pty && ${pty_kind} == none ]]; then
 		skipped+=("${name} (no pty available)")
 		return
 	fi
-	if [[ ${mode} == pty ]] && { has_section "${file}" stdin || has_section "${file}" stdin-file || has_section "${file}" stdin-cmd; }; then
+	if [[ ${mode} == pty ]] && [[ -f ${dir}/.section.stdin || -f ${dir}/.section.stdin-file || -f ${dir}/.section.stdin-cmd ]]; then
 		fail_case "${name}"
 		printf '        pty mode does not support configured stdin\n'
 		return
@@ -286,7 +248,7 @@ run_case() {
 	# for shell process substitution. {FIFO} in args expands to its relative
 	# path, so stderr expectations stay byte-stable.
 	local fifo_writer=
-	if has_section "${file}" fifo-file; then
+	if [[ -f ${dir}/.section.fifo-file ]]; then
 		if [[ ${fifo_ok} == no ]]; then
 			skipped+=("${name} (no usable fifo)")
 			return
@@ -297,7 +259,7 @@ run_case() {
 			return
 		fi
 		local frel
-		frel=$(section "${file}" fifo-file)
+		frel=$(<"${dir}/.section.fifo-file")
 		mkfifo "${dir}/fifo" || return
 		cat "${fx}/${frel}" >"${dir}/fifo" &
 		fifo_writer=$!
@@ -467,27 +429,27 @@ run_case() {
 
 	local want_stdout=${dir}/.want
 	: >"${want_stdout}"
-	if has_section "${file}" stdout; then
-		section "${file}" stdout >"${dir}/.want"
-	elif has_section "${file}" stdout-file; then
+	if [[ -f ${dir}/.section.stdout ]]; then
+		want_stdout=${dir}/.section.stdout
+	elif [[ -f ${dir}/.section.stdout-file ]]; then
 		local wf
-		wf=$(section "${file}" stdout-file)
+		wf=$(<"${dir}/.section.stdout-file")
 		want_stdout=${fx}/${wf}
-	elif has_section "${file}" stdout-cmd; then
+	elif [[ -f ${dir}/.section.stdout-cmd ]]; then
 		# The expectation for values the build baked in, computed the same
 		# way at run time, from the repo the binary was built in.
-		section "${file}" stdout-cmd >"${dir}/.wantcmd"
-		(cd "${root}/.." && bash "${dir}/.wantcmd") >"${dir}/.want"
+		(cd "${root}/.." && bash "${dir}/.section.stdout-cmd") >"${dir}/.want"
 	fi
 	compare "${name}" stdout "${want_stdout}" "${dir}/.stdout" || ok=0
-	: >"${dir}/.want-err"
-	if has_section "${file}" stderr; then
-		section "${file}" stderr >"${dir}/.want-err"
+	local want_stderr=${dir}/.want-err
+	if [[ -f ${dir}/.section.stderr ]]; then
+		want_stderr=${dir}/.section.stderr
+	else
+		: >"${want_stderr}"
 	fi
-	compare "${name}" stderr "${dir}/.want-err" "${dir}/.stderr" || ok=0
-	if has_section "${file}" file; then
-		section "${file}" file >"${dir}/.want-file"
-		compare "${name}" "edited file" "${dir}/.want-file" "${dir}/${base}" || ok=0
+	compare "${name}" stderr "${want_stderr}" "${dir}/.stderr" || ok=0
+	if [[ -f ${dir}/.section.file ]]; then
+		compare "${name}" "edited file" "${dir}/.section.file" "${dir}/${base}" || ok=0
 	fi
 
 	if ((ok)); then
@@ -495,6 +457,16 @@ run_case() {
 		[[ -z ${V:-} ]] || printf '  ok    %s\n' "${name}"
 	fi
 }
+
+# Split the fixture corpus in a single awk invocation. Use relative arguments
+# so the Windows command line stays short even with long checkout/temp paths.
+case_dirs=()
+for case_file in "${root}"/cases/*.case; do
+	case_name=${case_file##*/}
+	case_dirs+=("./${case_name%.case}")
+done
+(cd "${work}" && mkdir -p "${case_dirs[@]}") || exit 2
+(cd "${root}/cases" && LC_ALL=C CASE_DIR="${work}" awk -f "${root}/case-sections.awk" ./*.case) || exit 2
 
 for case_file in "${root}"/cases/*.case; do
 	run_case "${case_file}"
