@@ -17,8 +17,28 @@ readonly bin
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 readonly root fx=${root}/fixtures
 
+# Keep the worker count explicit and allow serial runs for debugging.
+jobs=${ENVCTL_TEST_JOBS:-4}
+if [[ ! ${jobs} =~ ^[1-9][0-9]*$ ]] || ((jobs <= 0)); then
+	echo 'ENVCTL_TEST_JOBS must be a positive integer' >&2
+	exit 2
+fi
 work=$(mktemp -d) || exit 2
-trap 'cd /; rm -rf "${work}"' EXIT INT TERM
+worker_pids=()
+cleanup() {
+	local pid
+	for pid in ${worker_pids[@]+"${worker_pids[@]}"}; do
+		kill "${pid}" 2>/dev/null || true
+		wait "${pid}" 2>/dev/null || true
+	done
+	cd /
+	rm -rf "${work}"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+readonly empty=${work}/.empty
+: >"${empty}"
 
 readonly clean_path=/usr/bin:/bin
 
@@ -103,6 +123,11 @@ compare() {
 		printf '        missing %s result\n' "${what}"
 		return 1
 	fi
+	# Most stderr expectations are empty. Two existing empty regular files
+	# are byte-identical without launching cmp.
+	if [[ -f ${want} && -f ${got} && ! -s ${want} && ! -s ${got} ]]; then
+		return 0
+	fi
 	if cmp -s "${want}" "${got}"; then
 		return 0
 	fi
@@ -171,7 +196,11 @@ run_case() {
 	if [[ -f ${dir}/.section.env ]]; then
 		target=$(<"${dir}/.section.env")
 		base=${target##*/}
-		cp "${fx}/${target}" "${dir}/${base}"
+		cp "${fx}/${target}" "${dir}/${base}" || {
+			fail_case "${name}"
+			printf '        cannot copy fixture: %s\n' "${target}"
+			return
+		}
 	fi
 
 	local stdin=/dev/null
@@ -260,7 +289,7 @@ run_case() {
 		fi
 		local frel
 		frel=$(<"${dir}/.section.fifo-file")
-		mkfifo "${dir}/fifo" || return
+		mkfifo "${dir}/fifo" || { fail_case "${name}"; return; }
 		cat "${fx}/${frel}" >"${dir}/fifo" &
 		fifo_writer=$!
 		local -i ai
@@ -283,9 +312,15 @@ run_case() {
 	local cmdstr
 	case ${mode} in
 		plain | posix-env)
-			(cd "${dir}" && "${launch[@]}") \
-				<"${stdin}" >"${dir}/.stdout" 2>"${dir}/.stderr"
+			# Each worker owns its current directory; no per-case subshell.
+			local previous=${PWD}
+			if ! cd "${dir}"; then
+				fail_case "${name}"
+				return
+			fi
+			"${launch[@]}" <"${stdin}" >"${dir}/.stdout" 2>"${dir}/.stderr"
 			rc=$?
+			cd "${previous}" || exit 2
 			;;
 		pty)
 			# The line discipline appends CR to every line, and BSD script
@@ -329,14 +364,14 @@ run_case() {
 			# an EOF-only check blocks until the watchdog kills the producer.
 			(
 				cd "${dir}" || exit 2
-				mkfifo .stdin-fifo .stdout-fifo || exit 2
-				exec 3<>.stdin-fifo 4<>.stdout-fifo || exit 2
+				mkfifo .stdin-fifo .stdout-fifo .watchdog-fifo || exit 2
+				exec 3<>.stdin-fifo 4<>.stdout-fifo 5<>.watchdog-fifo || exit 2
 				(
 					trap '' PIPE
 					exec "${launch[@]}"
-				) <.stdin-fifo >.stdout-fifo 2>.stderr 3>&- 4>&- &
+				) <.stdin-fifo >.stdout-fifo 2>.stderr 3>&- 4>&- 5>&- &
 				producer=$!
-				printf '%s\n' "${first}" >&3 2>/dev/null 4<&- &
+				printf '%s\n' "${first}" >&3 2>/dev/null 4<&- 5>&- &
 				first_writer=$!
 				first_out=
 				for ((waited = 0; waited < 30; waited++)); do
@@ -358,26 +393,17 @@ run_case() {
 				exec 4<&-
 				kill "${first_writer}" 2>/dev/null || true
 				wait "${first_writer}" 2>/dev/null || true
+				# Wait on a completion pipe instead of spawning a sleeping child.
+				# A fast producer can finish before the watchdog starts reading:
+				# the byte remains queued, so there is no signal-handler race.
 				(
-					sleeper=
-					trap '
-						if [[ -n ${sleeper} ]]; then
-							kill "${sleeper}" 2>/dev/null || true
-							wait "${sleeper}" 2>/dev/null || true
-						fi
-					' EXIT
-					trap 'exit 0' TERM INT
-					sleep 5 &
-					sleeper=$!
-					wait "${sleeper}" || exit 0
-					sleeper=
+					if IFS= read -r -t 5 completed <&5; then
+						exit 0
+					fi
 					if kill -0 "${producer}" 2>/dev/null; then
 						: >.watchdog-fired
 						kill -TERM "${producer}" 2>/dev/null || true
-						sleep 1 &
-						sleeper=$!
-						wait "${sleeper}" || exit 0
-						sleeper=
+						IFS= read -r -t 1 completed <&5 && exit 0
 						kill -KILL "${producer}" 2>/dev/null || true
 					fi
 				) 3>&- &
@@ -385,15 +411,16 @@ run_case() {
 				(
 					trap '' PIPE
 					printf '%s\n' "${second}"
-				) >&3 2>/dev/null &
+				) >&3 2>/dev/null 5>&- &
 				second_writer=$!
 				wait "${producer}"
 				producer_rc=$?
 				kill "${second_writer}" 2>/dev/null || true
 				wait "${second_writer}" 2>/dev/null || true
 				exec 3>&-
-				kill -TERM "${watchdog}" 2>/dev/null || true
+				printf '\n' >&5
 				wait "${watchdog}" 2>/dev/null || true
+				exec 5>&-
 				printf '%s\n' "${producer_rc}" >.producer-status
 				[[ ! -e .watchdog-fired ]] || exit 124
 				exit "${producer_rc}"
@@ -427,8 +454,7 @@ run_case() {
 		ok=0
 	fi
 
-	local want_stdout=${dir}/.want
-	: >"${want_stdout}"
+	local want_stdout=${empty}
 	if [[ -f ${dir}/.section.stdout ]]; then
 		want_stdout=${dir}/.section.stdout
 	elif [[ -f ${dir}/.section.stdout-file ]]; then
@@ -438,14 +464,17 @@ run_case() {
 	elif [[ -f ${dir}/.section.stdout-cmd ]]; then
 		# The expectation for values the build baked in, computed the same
 		# way at run time, from the repo the binary was built in.
-		(cd "${root}/.." && bash "${dir}/.section.stdout-cmd") >"${dir}/.want"
+		want_stdout=${dir}/.want
+		(cd "${root}/.." && bash "${dir}/.section.stdout-cmd") >"${want_stdout}" || {
+			fail_case "${name}"
+			printf '        stdout-cmd failed\n'
+			return
+		}
 	fi
 	compare "${name}" stdout "${want_stdout}" "${dir}/.stdout" || ok=0
-	local want_stderr=${dir}/.want-err
+	local want_stderr=${empty}
 	if [[ -f ${dir}/.section.stderr ]]; then
 		want_stderr=${dir}/.section.stderr
-	else
-		: >"${want_stderr}"
 	fi
 	compare "${name}" stderr "${want_stderr}" "${dir}/.stderr" || ok=0
 	if [[ -f ${dir}/.section.file ]]; then
@@ -468,10 +497,87 @@ done
 (cd "${work}" && mkdir -p "${case_dirs[@]}") || exit 2
 (cd "${root}/cases" && LC_ALL=C CASE_DIR="${work}" awk -f "${root}/case-sections.awk" ./*.case) || exit 2
 
-for case_file in "${root}"/cases/*.case; do
-	run_case "${case_file}"
-done
+# A fixture must produce exactly one verdict, even if a setup operation fails.
+run_checked_case() {
+	local file=$1 name before
+	before=$((passed + ${#failures[@]} + ${#skipped[@]}))
+	run_case "${file}"
+	if ((passed + ${#failures[@]} + ${#skipped[@]} != before + 1)); then
+		name=${file##*/}
+		fail_case "${name%.case}"
+		printf '        case did not report exactly one result\n'
+	fi
+}
 
+run_worker() {
+	local -i index=$1 i
+	# The parent alone removes the shared work directory.
+	trap - EXIT INT TERM
+	for ((i = index; i < ${#ordinary[@]}; i += jobs)); do
+		run_checked_case "${ordinary[i]}"
+	done
+	{
+		printf '%s\n' "${passed}"
+		local entry
+		for entry in ${failures[@]+"${failures[@]}"}; do printf 'F %s\n' "${entry}"; done
+		for entry in ${skipped[@]+"${skipped[@]}"}; do printf 'S %s\n' "${entry}"; done
+	} >"${work}/worker.${index}.result"
+}
+
+if ((jobs == 1)); then
+	for case_file in "${root}"/cases/*.case; do
+		run_checked_case "${case_file}"
+	done
+else
+	# Only ordinary cases run in parallel. Keep the terminal, pipe/watchdog,
+	# and ordered-environment checks serial, outside worker contention.
+	ordinary=() special=()
+	for case_file in "${root}"/cases/*.case; do
+		case_name=${case_file##*/}
+		case_dir=${work}/${case_name%.case}
+		if [[ -f ${case_dir}/.section.mode || -f ${case_dir}/.section.fifo-file ]]; then
+			special+=("${case_file}")
+		else
+			ordinary+=("${case_file}")
+		fi
+	done
+	((jobs <= ${#ordinary[@]})) || jobs=${#ordinary[@]}
+	for ((i = 0; i < jobs; i++)); do
+		run_worker "${i}" >"${work}/worker.${i}.log" 2>&1 &
+		worker_pids+=("$!")
+	done
+	for ((i = 0; i < jobs; i++)); do
+		# Buffer diagnostics per worker so concurrent output never interleaves.
+		worker_rc=0
+		wait "${worker_pids[i]}" || worker_rc=$?
+		unset 'worker_pids[i]'
+		cat "${work}/worker.${i}.log"
+		if ((worker_rc != 0)) || [[ ! -f ${work}/worker.${i}.result ]]; then
+			printf 'case worker %d failed (status %d)\n' "${i}" "${worker_rc}" >&2
+			exit 2
+		fi
+		{
+			IFS= read -r count || exit 2
+			((passed += count))
+			while IFS= read -r entry; do
+				case ${entry} in
+					'F '*) failures+=("${entry#F }") ;;
+					'S '*) skipped+=("${entry#S }") ;;
+					*) exit 2 ;;
+				esac
+			done
+		} <"${work}/worker.${i}.result"
+	done
+	for case_file in ${special[@]+"${special[@]}"}; do
+		run_checked_case "${case_file}"
+	done
+fi
+
+if ((passed + ${#failures[@]} + ${#skipped[@]} != ${#case_dirs[@]})); then
+	printf 'case count mismatch: %d passed, %d failed, %d skipped, %d expected\n' \
+		"${passed}" "${#failures[@]}" "${#skipped[@]}" "${#case_dirs[@]}" >&2
+	exit 2
+fi
 printf '\n'
 if ((${#skipped[@]})); then
 	printf '%d skipped:\n' "${#skipped[@]}"

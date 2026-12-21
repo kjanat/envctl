@@ -36,8 +36,10 @@ make test
 [`tests/run.sh`] is a harness and holds no test data. Every case is a file in
 [`tests/cases/`], and every input and expectation is a file under
 [`tests/fixtures/`]. A failure prints the case name and a diff. `V=1 make test`
-also prints passing cases. Each script takes the binary to test as its argument
-or as `ENVCTL`:
+also prints passing cases. The three suites run concurrently, and ordinary
+fixtures use four workers by default. Set `ENVCTL_TEST_JOBS=1` for serial
+execution or a different positive worker count to tune the fixture runner.
+Each script takes the binary to test as its argument or as `ENVCTL`:
 
 ```sh
 bash tests/run.sh ./envctl
