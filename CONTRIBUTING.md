@@ -36,12 +36,14 @@ make test
 [`tests/run.sh`] is a harness and holds no test data. Every case is a file in
 [`tests/cases/`], and every input and expectation is a file under
 [`tests/fixtures/`]. A failure prints the case name and a diff. `V=1 make test`
-also prints passing cases. Each script takes the binary to test as its argument
-or as `ENVCTL`:
+also prints passing cases. The three suites run concurrently, and ordinary
+fixtures use four workers by default. Set `ENVCTL_TEST_JOBS=1` for serial
+execution or a different positive worker count to tune the fixture runner.
+Each script takes the binary to test as its argument or as `ENVCTL`:
 
 ```sh
 bash tests/run.sh ./envctl
-ENVCTL=dist/envctl-linux-amd64 bash tests/completions.sh
+ENVCTL=dist/envctl-linux-amd64 ./tests/completions.sh
 ```
 
 A case is a set of `%% <name>` sections. `args` holds one argv element per line,
@@ -92,10 +94,12 @@ exists for.
 
 It drives bash, zsh, and fish, and fails when one of them is missing rather than
 skipping it. `COMPLETIONS_SHELLS` narrows the set, which is how Windows CI runs
-it with bash alone:
+it with bash alone and macOS CI with zsh and fish. The completion harness
+uses zsh on macOS (defaulting to zsh and fish) and bash elsewhere (defaulting
+to all three); each driver still runs the actual shell whose completions it tests.
 
 ```sh
-COMPLETIONS_SHELLS=bash bash tests/completions.sh ./envctl
+COMPLETIONS_SHELLS=bash ./tests/completions.sh ./envctl
 ```
 
 The final line names the shells it drove, so a green run says what it covered.
