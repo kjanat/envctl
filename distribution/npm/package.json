@@ -3,6 +3,7 @@
 	"version": "0.0.0",
 	"private": true,
 	"description": "Edit dotenv files and redact secrets from command output",
+	"keywords": ["dotenv", "env", "environment-variables", "cli", "redaction", "secrets"],
 	"license": "MIT",
 	"repository": {
 		"type": "git",
