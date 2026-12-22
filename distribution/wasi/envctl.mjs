@@ -40,7 +40,7 @@ try {
 			"envctl:edit": {
 				/** @param {number} ptr @param {number} len @param {number} sizePtr */
 				open: (ptr, len, sizePtr) => bridge(() => {
-					const path = new TextDecoder("utf-8", { fatal: true }).decode(view(ptr, len));
+					const path = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(view(ptr, len));
 					const size = view(sizePtr, 4);
 					const edit = editor.open(path);
 					new DataView(size.buffer, size.byteOffset, size.byteLength).setUint32(0, edit.size, true);

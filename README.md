@@ -41,6 +41,7 @@ installs the same SDK used by CI:
 ```sh
 mise --env wasm install github:WebAssembly/wasi-sdk
 make test-wasm WASI_SDK="$(mise --env wasm where github:WebAssembly/wasi-sdk)"
+# From a directory containing an existing .env:
 node /path/to/envctl/distribution/wasi/envctl.mjs set DEBUG 1
 ```
 

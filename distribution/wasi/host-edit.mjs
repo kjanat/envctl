@@ -1,6 +1,6 @@
 // @ts-check
 import { spawnSync } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import {
 	closeSync,
 	constants,
@@ -15,7 +15,7 @@ import {
 	unlinkSync,
 	writeFileSync,
 } from "node:fs";
-import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const windows = process.platform === "win32";
@@ -33,16 +33,25 @@ function sameSnapshot(a, b) {
 		&& a.size === b.size && a.mtimeNs === b.mtimeNs && a.ctimeNs === b.ctimeNs;
 }
 
-/** @param {string} target @param {Uint8Array} bytes */
-function replaceWindows(target, bytes) {
+/** @param {bigint} ns */
+function windowsTicks(ns) {
+	return String(ns / 100n + 621355968000000000n);
+}
+
+/** @param {string} target @param {import("node:fs").BigIntStats} stat @param {Uint8Array} snapshot @param {Uint8Array} bytes */
+function replaceWindows(target, stat, snapshot, bytes) {
 	const systemRoot = process.env.SystemRoot;
 	if (!systemRoot || !isAbsolute(systemRoot)) throw new Error("Windows SystemRoot is unavailable");
 	const powershell = join(systemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
 	const helper = fileURLToPath(new URL("./replace-windows.ps1", import.meta.url));
 	const result = spawnSync(
 		powershell,
-		["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "RemoteSigned", "-File", helper, target],
-		{ input: bytes, encoding: "utf8", windowsHide: true },
+		[
+			"-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "RemoteSigned", "-File", helper,
+			target, String(stat.size), windowsTicks(stat.mtimeNs), windowsTicks(stat.birthtimeNs),
+		],
+		// Send the snapshot digest over stdin, not in the process's arguments.
+		{ input: Buffer.concat([createHash("sha256").update(snapshot).digest(), bytes]), encoding: "utf8", windowsHide: true },
 	);
 	if (result.error) throw result.error;
 	if (result.status !== 0) throw new Error(result.stderr.trim() || "Windows file replacement failed");
@@ -73,6 +82,11 @@ export function createEditor(directory) {
 		const prefix = root.endsWith(sep) ? root : root + sep;
 		const abs = isAbsolute(path) ? path : prefix + path;
 		const dir = realpathSync.native(dirname(abs));
+		// Node WASI can collapse ".." before resolving a symlink. Refuse an
+		// edit if the two interpretations could name different directories.
+		if (dir !== realpathSync.native(dirname(resolve(root, path)))) {
+			throw new Error("ambiguous edit path: symlink and parent segments resolve differently");
+		}
 		const rel = relative(root, dir);
 		if (rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
 			throw new Error("edit path is outside the working directory");
@@ -116,13 +130,15 @@ export function createEditor(directory) {
 		edits.delete(handle);
 		const temp = join(edit.dir, `.envctl-${randomBytes(16).toString("hex")}`);
 		let created = false;
+		let committed = false;
 		try {
 			if (!sameFile(edit.parent, lstatSync(edit.dir, { bigint: true }))) throw new Error("parent directory changed");
 			if (windows) {
 				if (!sameSnapshot(edit.stat, lstatSync(edit.path, { bigint: true }))) {
 					throw new Error("file changed before replacement");
 				}
-				replaceWindows(edit.path, bytes);
+				replaceWindows(edit.path, edit.stat, edit.bytes, bytes);
+				committed = true;
 				return;
 			}
 			const fd = openSync(temp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o600);
@@ -151,11 +167,17 @@ export function createEditor(directory) {
 			}
 			renameSync(temp, edit.path);
 			created = false;
+			committed = true;
 		} finally {
 			try {
 				if (created) unlinkSync(temp);
 			} finally {
-				closeSync(edit.fd);
+				try {
+					closeSync(edit.fd);
+				} catch (error) {
+					if (!committed) throw error;
+					console.error("envctl host: replacement succeeded; could not close snapshot:", error);
+				}
 			}
 		}
 	}

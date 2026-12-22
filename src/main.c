@@ -440,8 +440,7 @@ int main(int argc, char **argv) {
 	}
 
 	int edit_handle = 0;
-	Lines L = cmd->id != CMD_GET && !opts[FLAG_DRY_RUN] ? read_edit_file(file, &edit_handle)
-	                                                    : read_file(file);
+	Lines L = cmd->id != CMD_GET ? read_edit_file(file, &edit_handle) : read_file(file);
 	size_t kl = strlen(key);
 
 	if (cmd->id == CMD_GET) {

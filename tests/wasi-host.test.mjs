@@ -1,5 +1,7 @@
 // @ts-check
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import {
 	chmodSync,
 	mkdirSync,
@@ -76,7 +78,7 @@ test(
 	},
 );
 
-test("host resolves parent segments in filesystem order", { skip: process.platform === "win32" }, t => {
+test("host rejects conflicting filesystem and WASI path resolution", { skip: process.platform === "win32" }, t => {
 	const { dir, editor, cleanup } = fixture();
 	t.after(cleanup);
 	mkdirSync(join(dir, "a"));
@@ -87,11 +89,34 @@ test("host resolves parent segments in filesystem order", { skip: process.platfo
 	writeFileSync(a, "DEBUG=a\n");
 	writeFileSync(b, "DEBUG=b\n");
 
-	const { handle, size } = editor.open("a/link/../.env");
-	const snapshot = Buffer.alloc(size);
-	editor.read(handle, snapshot);
-	assert.equal(String(snapshot), "DEBUG=b\n");
-	editor.replace(handle, Buffer.from("DEBUG=updated\n"));
+	assert.throws(() => editor.open("a/link/../.env"), /ambiguous edit path/);
 	assert.equal(String(readFileSync(a)), "DEBUG=a\n");
-	assert.equal(String(readFileSync(b)), "DEBUG=updated\n");
+	assert.equal(String(readFileSync(b)), "DEBUG=b\n");
+
+	// Unambiguous parent segments remain supported.
+	const { handle } = editor.open("a/../.env");
+	editor.replace(handle, Buffer.from("DEBUG=updated\n"));
+	assert.equal(String(readFileSync(join(dir, ".env"))), "DEBUG=updated\n");
+});
+
+test("snapshot close failure cannot turn a committed edit into a refusal", { skip: process.platform === "win32" }, t => {
+	const { path, editor, cleanup } = fixture();
+	t.after(cleanup);
+	const { handle } = editor.open(".env");
+	const close = fs.closeSync;
+	let count = 0;
+	t.mock.method(fs, "closeSync", (/** @type {number} */ fd) => {
+		close(fd);
+		if (++count === 2) throw new Error("simulated snapshot close error");
+	});
+	const warning = t.mock.method(console, "error", () => {});
+	syncBuiltinESMExports();
+	try {
+		editor.replace(handle, Buffer.from("DEBUG=1\n"));
+		assert.equal(warning.mock.callCount(), 1);
+	} finally {
+		t.mock.restoreAll();
+		syncBuiltinESMExports();
+	}
+	assert.equal(readFileSync(path, "utf8"), "DEBUG=1\n");
 });
