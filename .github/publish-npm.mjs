@@ -34,15 +34,36 @@ export async function npmDistTag(tag, request = fetch) {
 	return compareReleaseVersions(version, latest) < 0 ? "backfill" : "latest";
 }
 
+/** @param {string} distTag @param {string} tarball */
+function publishTarball(distTag, tarball) {
+	execFileSync("npm", ["publish", "--tag", distTag, "--ignore-scripts", "--", tarball], { stdio: "inherit" });
+}
+
+/** @param {string} tag @param {string} tarball @param {typeof fetch} [request] @param {typeof publishTarball} [publish] */
+export async function publishNpm(tag, tarball, request = fetch, publish = publishTarball) {
+	const distTag = await npmDistTag(tag, request);
+	if (distTag !== null) {
+		try {
+			publish(distTag, tarball);
+			return;
+		} catch (error) {
+			// A concurrent publisher may have claimed this version since our lookup.
+			let existing;
+			try {
+				existing = await npmDistTag(tag, request) === null;
+			} catch (lookupError) {
+				throw new AggregateError([error, lookupError], "npm publish and version recheck failed");
+			}
+			if (!existing) throw error;
+		}
+	}
+	console.log(`@kjanat/envctl@${tag.slice(1)} is already published`);
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
 	const [, , tag, tarball, ...extra] = process.argv;
 	if (!tag || !tarball || extra.length) {
 		throw new Error("Usage: node .github/publish-npm.mjs <release-tag> <npm-tarball>");
 	}
-	const distTag = await npmDistTag(tag);
-	if (distTag === null) {
-		console.log(`@kjanat/envctl@${tag.slice(1)} is already published`);
-	} else {
-		execFileSync("npm", ["publish", "--tag", distTag, "--ignore-scripts", "--", tarball], { stdio: "inherit" });
-	}
+	await publishNpm(tag, tarball);
 }

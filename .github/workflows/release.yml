@@ -181,7 +181,13 @@ jobs:
     env: { VERSION: *version }
     steps:
       - *CO
+      # Real releases always use the published bytes, even after a full rerun.
+      - name: Download published release assets
+        if: github.event_name == 'push'
+        env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}" }
+        run: gh release download "${VERSION}" --dir dist --pattern 'envctl-*' --pattern SHA256SUMS
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: github.event_name != 'push'
         with: { name: release, path: dist }
       - &NODE
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
