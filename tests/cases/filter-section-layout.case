@@ -1,0 +1,19 @@
+%% args
+redact
+--no-env
+
+%% stdin
+first
+
+%% stdout
+first
+
+%% stdin
+second
+
+
+%% stdout
+second
+
+
+%% stderr

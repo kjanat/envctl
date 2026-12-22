@@ -17,8 +17,28 @@ readonly bin
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 readonly root fx=${root}/fixtures
 
+# Keep the worker count explicit and allow serial runs for debugging.
+jobs=${ENVCTL_TEST_JOBS:-4}
+if [[ ! ${jobs} =~ ^[1-9][0-9]*$ ]] || ((jobs <= 0)); then
+	echo 'ENVCTL_TEST_JOBS must be a positive integer' >&2
+	exit 2
+fi
 work=$(mktemp -d) || exit 2
-trap 'cd /; rm -rf "${work}"' EXIT INT TERM
+worker_pids=()
+cleanup() {
+	local pid
+	for pid in ${worker_pids[@]+"${worker_pids[@]}"}; do
+		kill "${pid}" 2>/dev/null || true
+		wait "${pid}" 2>/dev/null || true
+	done
+	cd /
+	rm -rf "${work}"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+readonly empty=${work}/.empty
+: >"${empty}"
 
 readonly clean_path=/usr/bin:/bin
 
@@ -80,47 +100,6 @@ fail_case() {
 	printf '  FAIL  %s\n' "${name}"
 }
 
-validate_sections() {
-	local file=$1 name=$2 line marker
-	local -i bad=0
-	while IFS= read -r line || [[ -n ${line} ]]; do
-		[[ ${line} == '%% '* ]] || continue
-		marker=${line#'%% '}
-		case ${marker} in
-			args | stdout | env | stdin-file | stdin-cmd | stdin | setenv | stdout-file | stdout-cmd | file | stderr | exit | mode | fifo-file) ;;
-			*)
-				fail_case "${name}"
-				printf '        unknown section: %s\n' "${marker}"
-				bad=1
-				;;
-		esac
-	done <"${file}"
-	return "${bad}"
-}
-
-# A section runs to the next "%% " marker.
-#
-# The blank line that separates it from that marker is layout,
-# so exactly one trailing blank is dropped.
-#
-# Write two to end a section with a real blank line.
-section() {
-	awk -v want="$2" '
-		/^%% / { sec = substr($0, 4); next }
-		sec == want { buf[n++] = $0 }
-		END {
-			if (n > 0 && buf[n - 1] == "")
-				n--
-			for (i = 0; i < n; i++)
-				print buf[i]
-		}
-	' "$1"
-}
-
-has_section() {
-	grep -qx "%% $2" "$1"
-}
-
 # Expectations are byte-exact, so every diff option that ignores whitespace, case,
 # blank lines or trailing CR is off limits here; -a keeps a readable diff when a
 # fixture looks binary, and -T keeps tab stops honest against the +/- column.
@@ -143,6 +122,11 @@ compare() {
 		fail_case "${name}"
 		printf '        missing %s result\n' "${what}"
 		return 1
+	fi
+	# Most stderr expectations are empty. Two existing empty regular files
+	# are byte-identical without launching cmp.
+	if [[ -f ${want} && -f ${got} && ! -s ${want} && ! -s ${got} ]]; then
+		return 0
 	fi
 	if cmp -s "${want}" "${got}"; then
 		return 0
@@ -190,37 +174,44 @@ compare() {
 }
 
 run_case() {
-	local file=$1 name dir rc want_rc target
-	name=$(basename "${file}" .case) || return
-	validate_sections "${file}" "${name}" || return
+	local file=$1 name dir rc want_rc target line
+	name=${file##*/}
+	name=${name%.case}
 	dir=${work}/${name}
-	mkdir -p "${dir}" || return
+	if [[ -f ${dir}/.parse-errors ]]; then
+		fail_case "${name}"
+		while IFS= read -r line; do printf '        %s\n' "${line}"; done <"${dir}/.parse-errors"
+		return
+	fi
 
 	local -a argv=() envv=()
-	local line
-	section "${file}" args >"${dir}/.argv"
-	section "${file}" setenv >"${dir}/.setenv"
-	while IFS= read -r line; do argv+=("${line}"); done <"${dir}/.argv"
-	while IFS= read -r line; do envv+=("${line}"); done <"${dir}/.setenv"
+	if [[ -f ${dir}/.section.args ]]; then
+		while IFS= read -r line; do argv+=("${line}"); done <"${dir}/.section.args"
+	fi
+	if [[ -f ${dir}/.section.setenv ]]; then
+		while IFS= read -r line; do envv+=("${line}"); done <"${dir}/.section.setenv"
+	fi
 
 	local base=
-	if has_section "${file}" env; then
-		target=$(section "${file}" env)
-		base=$(basename "${target}")
-		cp "${fx}/${target}" "${dir}/${base}"
+	if [[ -f ${dir}/.section.env ]]; then
+		target=$(<"${dir}/.section.env")
+		base=${target##*/}
+		cp "${fx}/${target}" "${dir}/${base}" || {
+			fail_case "${name}"
+			printf '        cannot copy fixture: %s\n' "${target}"
+			return
+		}
 	fi
 
 	local stdin=/dev/null
-	if has_section "${file}" stdin; then
-		section "${file}" stdin >"${dir}/.stdin"
-		stdin=${dir}/.stdin
-	elif has_section "${file}" stdin-file; then
+	if [[ -f ${dir}/.section.stdin ]]; then
+		stdin=${dir}/.section.stdin
+	elif [[ -f ${dir}/.section.stdin-file ]]; then
 		local rel
-		rel=$(section "${file}" stdin-file)
+		rel=$(<"${dir}/.section.stdin-file")
 		stdin=${fx}/${rel}
-	elif has_section "${file}" stdin-cmd; then
-		section "${file}" stdin-cmd >"${dir}/.stdincmd"
-		bash "${dir}/.stdincmd" >"${dir}/.stdin" || {
+	elif [[ -f ${dir}/.section.stdin-cmd ]]; then
+		bash "${dir}/.section.stdin-cmd" >"${dir}/.stdin" || {
 			fail_case "${name}"
 			printf '        stdin-cmd failed\n'
 			return
@@ -229,19 +220,19 @@ run_case() {
 	fi
 
 	local mode=plain
-	if has_section "${file}" mode; then
-		mode=$(section "${file}" mode)
+	if [[ -f ${dir}/.section.mode ]]; then
+		mode=$(<"${dir}/.section.mode")
 	fi
 	want_rc=0
-	if has_section "${file}" exit; then
-		want_rc=$(section "${file}" exit)
+	if [[ -f ${dir}/.section.exit ]]; then
+		want_rc=$(<"${dir}/.section.exit")
 	fi
 
 	if [[ ${mode} == pty && ${pty_kind} == none ]]; then
 		skipped+=("${name} (no pty available)")
 		return
 	fi
-	if [[ ${mode} == pty ]] && { has_section "${file}" stdin || has_section "${file}" stdin-file || has_section "${file}" stdin-cmd; }; then
+	if [[ ${mode} == pty ]] && [[ -f ${dir}/.section.stdin || -f ${dir}/.section.stdin-file || -f ${dir}/.section.stdin-cmd ]]; then
 		fail_case "${name}"
 		printf '        pty mode does not support configured stdin\n'
 		return
@@ -286,7 +277,7 @@ run_case() {
 	# for shell process substitution. {FIFO} in args expands to its relative
 	# path, so stderr expectations stay byte-stable.
 	local fifo_writer=
-	if has_section "${file}" fifo-file; then
+	if [[ -f ${dir}/.section.fifo-file ]]; then
 		if [[ ${fifo_ok} == no ]]; then
 			skipped+=("${name} (no usable fifo)")
 			return
@@ -297,8 +288,8 @@ run_case() {
 			return
 		fi
 		local frel
-		frel=$(section "${file}" fifo-file)
-		mkfifo "${dir}/fifo" || return
+		frel=$(<"${dir}/.section.fifo-file")
+		mkfifo "${dir}/fifo" || { fail_case "${name}"; return; }
 		cat "${fx}/${frel}" >"${dir}/fifo" &
 		fifo_writer=$!
 		local -i ai
@@ -321,9 +312,15 @@ run_case() {
 	local cmdstr
 	case ${mode} in
 		plain | posix-env)
-			(cd "${dir}" && "${launch[@]}") \
-				<"${stdin}" >"${dir}/.stdout" 2>"${dir}/.stderr"
+			# Each worker owns its current directory; no per-case subshell.
+			local previous=${PWD}
+			if ! cd "${dir}"; then
+				fail_case "${name}"
+				return
+			fi
+			"${launch[@]}" <"${stdin}" >"${dir}/.stdout" 2>"${dir}/.stderr"
 			rc=$?
+			cd "${previous}" || exit 2
 			;;
 		pty)
 			# The line discipline appends CR to every line, and BSD script
@@ -367,14 +364,14 @@ run_case() {
 			# an EOF-only check blocks until the watchdog kills the producer.
 			(
 				cd "${dir}" || exit 2
-				mkfifo .stdin-fifo .stdout-fifo || exit 2
-				exec 3<>.stdin-fifo 4<>.stdout-fifo || exit 2
+				mkfifo .stdin-fifo .stdout-fifo .watchdog-fifo || exit 2
+				exec 3<>.stdin-fifo 4<>.stdout-fifo 5<>.watchdog-fifo || exit 2
 				(
 					trap '' PIPE
 					exec "${launch[@]}"
-				) <.stdin-fifo >.stdout-fifo 2>.stderr 3>&- 4>&- &
+				) <.stdin-fifo >.stdout-fifo 2>.stderr 3>&- 4>&- 5>&- &
 				producer=$!
-				printf '%s\n' "${first}" >&3 2>/dev/null 4<&- &
+				printf '%s\n' "${first}" >&3 2>/dev/null 4<&- 5>&- &
 				first_writer=$!
 				first_out=
 				for ((waited = 0; waited < 30; waited++)); do
@@ -396,26 +393,17 @@ run_case() {
 				exec 4<&-
 				kill "${first_writer}" 2>/dev/null || true
 				wait "${first_writer}" 2>/dev/null || true
+				# Wait on a completion pipe instead of spawning a sleeping child.
+				# A fast producer can finish before the watchdog starts reading:
+				# the byte remains queued, so there is no signal-handler race.
 				(
-					sleeper=
-					trap '
-						if [[ -n ${sleeper} ]]; then
-							kill "${sleeper}" 2>/dev/null || true
-							wait "${sleeper}" 2>/dev/null || true
-						fi
-					' EXIT
-					trap 'exit 0' TERM INT
-					sleep 5 &
-					sleeper=$!
-					wait "${sleeper}" || exit 0
-					sleeper=
+					if IFS= read -r -t 5 completed <&5; then
+						exit 0
+					fi
 					if kill -0 "${producer}" 2>/dev/null; then
 						: >.watchdog-fired
 						kill -TERM "${producer}" 2>/dev/null || true
-						sleep 1 &
-						sleeper=$!
-						wait "${sleeper}" || exit 0
-						sleeper=
+						IFS= read -r -t 1 completed <&5 && exit 0
 						kill -KILL "${producer}" 2>/dev/null || true
 					fi
 				) 3>&- &
@@ -423,15 +411,16 @@ run_case() {
 				(
 					trap '' PIPE
 					printf '%s\n' "${second}"
-				) >&3 2>/dev/null &
+				) >&3 2>/dev/null 5>&- &
 				second_writer=$!
 				wait "${producer}"
 				producer_rc=$?
 				kill "${second_writer}" 2>/dev/null || true
 				wait "${second_writer}" 2>/dev/null || true
 				exec 3>&-
-				kill -TERM "${watchdog}" 2>/dev/null || true
+				printf '\n' >&5
 				wait "${watchdog}" 2>/dev/null || true
+				exec 5>&-
 				printf '%s\n' "${producer_rc}" >.producer-status
 				[[ ! -e .watchdog-fired ]] || exit 124
 				exit "${producer_rc}"
@@ -465,29 +454,31 @@ run_case() {
 		ok=0
 	fi
 
-	local want_stdout=${dir}/.want
-	: >"${want_stdout}"
-	if has_section "${file}" stdout; then
-		section "${file}" stdout >"${dir}/.want"
-	elif has_section "${file}" stdout-file; then
+	local want_stdout=${empty}
+	if [[ -f ${dir}/.section.stdout ]]; then
+		want_stdout=${dir}/.section.stdout
+	elif [[ -f ${dir}/.section.stdout-file ]]; then
 		local wf
-		wf=$(section "${file}" stdout-file)
+		wf=$(<"${dir}/.section.stdout-file")
 		want_stdout=${fx}/${wf}
-	elif has_section "${file}" stdout-cmd; then
+	elif [[ -f ${dir}/.section.stdout-cmd ]]; then
 		# The expectation for values the build baked in, computed the same
 		# way at run time, from the repo the binary was built in.
-		section "${file}" stdout-cmd >"${dir}/.wantcmd"
-		(cd "${root}/.." && bash "${dir}/.wantcmd") >"${dir}/.want"
+		want_stdout=${dir}/.want
+		(cd "${root}/.." && bash "${dir}/.section.stdout-cmd") >"${want_stdout}" || {
+			fail_case "${name}"
+			printf '        stdout-cmd failed\n'
+			return
+		}
 	fi
 	compare "${name}" stdout "${want_stdout}" "${dir}/.stdout" || ok=0
-	: >"${dir}/.want-err"
-	if has_section "${file}" stderr; then
-		section "${file}" stderr >"${dir}/.want-err"
+	local want_stderr=${empty}
+	if [[ -f ${dir}/.section.stderr ]]; then
+		want_stderr=${dir}/.section.stderr
 	fi
-	compare "${name}" stderr "${dir}/.want-err" "${dir}/.stderr" || ok=0
-	if has_section "${file}" file; then
-		section "${file}" file >"${dir}/.want-file"
-		compare "${name}" "edited file" "${dir}/.want-file" "${dir}/${base}" || ok=0
+	compare "${name}" stderr "${want_stderr}" "${dir}/.stderr" || ok=0
+	if [[ -f ${dir}/.section.file ]]; then
+		compare "${name}" "edited file" "${dir}/.section.file" "${dir}/${base}" || ok=0
 	fi
 
 	if ((ok)); then
@@ -496,10 +487,97 @@ run_case() {
 	fi
 }
 
+# Split the fixture corpus in a single awk invocation. Use relative arguments
+# so the Windows command line stays short even with long checkout/temp paths.
+case_dirs=()
 for case_file in "${root}"/cases/*.case; do
-	run_case "${case_file}"
+	case_name=${case_file##*/}
+	case_dirs+=("./${case_name%.case}")
 done
+(cd "${work}" && mkdir -p "${case_dirs[@]}") || exit 2
+(cd "${root}/cases" && LC_ALL=C CASE_DIR="${work}" awk -f "${root}/case-sections.awk" ./*.case) || exit 2
 
+# A fixture must produce exactly one verdict, even if a setup operation fails.
+run_checked_case() {
+	local file=$1 name before
+	before=$((passed + ${#failures[@]} + ${#skipped[@]}))
+	run_case "${file}"
+	if ((passed + ${#failures[@]} + ${#skipped[@]} != before + 1)); then
+		name=${file##*/}
+		fail_case "${name%.case}"
+		printf '        case did not report exactly one result\n'
+	fi
+}
+
+run_worker() {
+	local -i index=$1 i
+	# The parent alone removes the shared work directory.
+	trap - EXIT INT TERM
+	for ((i = index; i < ${#ordinary[@]}; i += jobs)); do
+		run_checked_case "${ordinary[i]}"
+	done
+	{
+		printf '%s\n' "${passed}"
+		local entry
+		for entry in ${failures[@]+"${failures[@]}"}; do printf 'F %s\n' "${entry}"; done
+		for entry in ${skipped[@]+"${skipped[@]}"}; do printf 'S %s\n' "${entry}"; done
+	} >"${work}/worker.${index}.result"
+}
+
+if ((jobs == 1)); then
+	for case_file in "${root}"/cases/*.case; do
+		run_checked_case "${case_file}"
+	done
+else
+	# Only ordinary cases run in parallel. Keep the terminal, pipe/watchdog,
+	# and ordered-environment checks serial, outside worker contention.
+	ordinary=() special=()
+	for case_file in "${root}"/cases/*.case; do
+		case_name=${case_file##*/}
+		case_dir=${work}/${case_name%.case}
+		if [[ -f ${case_dir}/.section.mode || -f ${case_dir}/.section.fifo-file ]]; then
+			special+=("${case_file}")
+		else
+			ordinary+=("${case_file}")
+		fi
+	done
+	((jobs <= ${#ordinary[@]})) || jobs=${#ordinary[@]}
+	for ((i = 0; i < jobs; i++)); do
+		run_worker "${i}" >"${work}/worker.${i}.log" 2>&1 &
+		worker_pids+=("$!")
+	done
+	for ((i = 0; i < jobs; i++)); do
+		# Buffer diagnostics per worker so concurrent output never interleaves.
+		worker_rc=0
+		wait "${worker_pids[i]}" || worker_rc=$?
+		unset 'worker_pids[i]'
+		cat "${work}/worker.${i}.log"
+		if ((worker_rc != 0)) || [[ ! -f ${work}/worker.${i}.result ]]; then
+			printf 'case worker %d failed (status %d)\n' "${i}" "${worker_rc}" >&2
+			exit 2
+		fi
+		{
+			IFS= read -r count || exit 2
+			((passed += count))
+			while IFS= read -r entry; do
+				case ${entry} in
+					'F '*) failures+=("${entry#F }") ;;
+					'S '*) skipped+=("${entry#S }") ;;
+					*) exit 2 ;;
+				esac
+			done
+		} <"${work}/worker.${i}.result"
+	done
+	for case_file in ${special[@]+"${special[@]}"}; do
+		run_checked_case "${case_file}"
+	done
+fi
+
+if ((passed + ${#failures[@]} + ${#skipped[@]} != ${#case_dirs[@]})); then
+	printf 'case count mismatch: %d passed, %d failed, %d skipped, %d expected\n' \
+		"${passed}" "${#failures[@]}" "${#skipped[@]}" "${#case_dirs[@]}" >&2
+	exit 2
+fi
 printf '\n'
 if ((${#skipped[@]})); then
 	printf '%d skipped:\n' "${#skipped[@]}"

@@ -13,11 +13,12 @@ count=0
 for want in "${root}"/fixtures/expected/get-decoded-*.out \
 	"${root}"/fixtures/expected/get-quoted-padded.out; do
 	# Preserve trailing newlines in the value, removing only get's final newline.
-	value=$(
-		cat "${want}"
-		printf '.'
-	)
-	value=${value%.}
+	# read to EOF without a cat process or command-substitution newline loss.
+	# NUL cannot be passed in an argv element.
+	if IFS= read -r -d '' value <"${want}"; then
+		printf 'FAIL NUL in round-trip fixture: %s\n' "${want}" >&2
+		exit 1
+	fi
 	value=${value%$'\n'}
 	"${bin}" --dry-run set "${work}/values.env" VALUE -- "${value}" >"${work}/preview"
 	"${bin}" set "${work}/values.env" VALUE -- "${value}"
