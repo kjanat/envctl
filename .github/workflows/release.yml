@@ -39,8 +39,8 @@ jobs:
       fail-fast: false # pretty-yaml-ignore
       matrix:
         include:
-          - { target: darwin-amd64,  runner: macos-26-intel,   brew: bash      }
-          - { target: darwin-arm64,  runner: macos-26,         brew: bash      }
+          - { target: darwin-amd64,  runner: macos-26-intel                    }
+          - { target: darwin-arm64,  runner: macos-26                          }
           - { target: linux-amd64,   runner: ubuntu-26.04,     apt: musl-tools }
           - { target: linux-arm64,   runner: ubuntu-26.04-arm, apt: musl-tools }
           - { target: windows-amd64, runner: windows-latest                    }
@@ -53,21 +53,16 @@ jobs:
       ${{ insert }}: ${{ matrix }}
       # A pull request's dry run is a prerelease, so it moves no image tags.
       VERSION: &version ${{ inputs.version || (github.event_name == 'pull_request' && format('v0.0.0-pr.{0}', github.event.number)) || github.ref_name }}
-      COMPLETIONS_SHELLS: bash # zsh and fish completions are checked in CI.
+      COMPLETIONS_SHELLS: ${{ startsWith(matrix.target, 'darwin-') && 'zsh' || 'bash' }} # Full shell coverage in CI.
     # FreeBSD's steps run inside its VM.
-    defaults: { run: { shell: "${{ matrix.freebsd && 'freebsd {0}' || 'bash' }}" } }
+    defaults: { run: { shell: "${{ case(startsWith(matrix.target, 'freebsd-'), 'freebsd {0}', startsWith(matrix.runner, 'macos-'), 'zsh -f -e -o pipefail {0}', 'bash') }}" } }
     steps:
       - &CO
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with: { persist-credentials: false }
-      - parallel:
-          - name: Install ${{ matrix.apt }}
-            if: matrix.apt != ''
-            run: sudo apt-get update && sudo apt-get install -y ${{ matrix.apt }}
-            # macOS ships bash 3.2, which cannot run tests/completions.sh.
-          - name: Install ${{ matrix.brew }}
-            if: matrix.brew != ''
-            run: brew install ${{ matrix.brew }}
+      - name: Install ${{ matrix.apt }}
+        if: matrix.apt != ''
+        run: sudo apt-get update && sudo apt-get install -y ${{ matrix.apt }}
       - name: Keep temporary files on the D drive
         if: runner.os == 'Windows'
         run: |
@@ -83,12 +78,9 @@ jobs:
           prepare: pkg install -y ${{ matrix.pkg }}
           cache-after-prepare: true # Lets later runs skip the package downloads.
           debug-on-error: ${{ vars.DEBUG_ON_ERROR }} # Get a VNC link into a failed VM.
-      - name: Build envctl-${{ matrix.target }}
-        timeout-minutes: 10
-        run: ${{ matrix.gnumake || 'make' }} dist-${{ matrix.target }}
-        # Checks its architecture and version, records its toolchain, and runs
-        # the suite on the file the upload below ships.
-      - name: Test envctl-${{ matrix.target }}
+      # Build, check architecture/version, record the toolchain, and test the
+      # very file the upload below ships, without a second make invocation.
+      - name: Build and test envctl-${{ matrix.target }}
         timeout-minutes: 10
         run: ${{ matrix.gnumake || 'make' }} check-dist-${{ matrix.target }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -111,8 +103,8 @@ jobs:
       - *CO
       # A dry run renders the newest existing tag's message instead.
       - name: Release notes from the tag message
+        env: { tag: "${{ github.ref_name }}" }
         run: |
-          tag="${GITHUB_REF_NAME}"
           [[ "${GITHUB_EVENT_NAME}" == push ]] ||
             tag="$(git ls-remote --tags --refs --sort=-v:refname origin 'v*' | awk '{ sub("refs/tags/", "", $2); print $2; exit }')"
           git fetch --force --no-tags --depth=1 origin "refs/tags/${tag}:refs/tags/${tag}"
@@ -160,7 +152,7 @@ jobs:
       - name: Publish GitHub Release
         env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}", BINARIES: "${{ steps.release-files.outputs.binaries }}" }
         run: |
-          mapfile -t files <<< "${BINARIES}"
+          mapfile -t files <<<"${BINARIES}"
           files+=(dist/SHA256SUMS dist/envctl.spdx.json)
           ls -l "${files[@]}"
           # A dry run checks gh's token and repository, also when there is no release yet.

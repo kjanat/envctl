@@ -5,7 +5,7 @@ defaults: { run: { shell: bash } }
 env: { RUNNER_SOURCE: make }
 jobs:
   build:
-    name: ${{ matrix.freebsd && format('FreeBSD {0}', matrix.freebsd) || matrix.runner }}
+    name: ${{ case(matrix.freebsd == '', matrix.runner, format('FreeBSD {0}', matrix.freebsd)) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     cancel-timeout-minutes: 1
@@ -16,14 +16,14 @@ jobs:
       # pretty-yaml-ignore
       matrix:
         include:
-          - { runner: macos-26,       target: darwin-arm64,  brew: fish bash          }
-          - { runner: ubuntu-26.04,   target: linux-amd64,   apt: zsh fish musl-tools }
-          - { runner: windows-latest, target: windows-amd64, shells: bash             }
+          - { runner: macos-26,       target: darwin-arm64,  brew: fish,               shells: zsh fish                      }
+          - { runner: ubuntu-26.04,   target: linux-amd64,   apt: zsh fish musl-tools                                        }
+          - { runner: windows-latest, target: windows-amd64,                           shells: bash                          }
           # FreeBSD runs in a VM on Linux, with what pkg installs; its make is not GNU make.
-          - { runner: ubuntu-26.04, target: freebsd-amd64, freebsd: "13.5", pkg: gmake bash zsh fish node24, gnumake: gmake }
+          - { runner: ubuntu-26.04,  target: freebsd-amd64, freebsd: "13.5", pkg: gmake bash zsh fish node24, gnumake: gmake }
     env: { COMPLETIONS_SHELLS: "${{ matrix.shells || 'bash zsh fish' }}" }
     # FreeBSD's steps run inside its VM.
-    defaults: { run: { shell: "${{ matrix.freebsd && 'freebsd {0}' || 'bash' }}" } }
+    defaults: { run: { shell: "${{ case(startsWith(matrix.target, 'freebsd-'), 'freebsd {0}', startsWith(matrix.runner, 'macos-'), 'zsh -f -e -o pipefail {0}', 'bash') }}" } }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with: { fetch-depth: 0 }
@@ -33,7 +33,7 @@ jobs:
             if: matrix.apt != ''
             run: sudo apt-get update && sudo apt-get install -y ${{ matrix.apt }}
           - name: Install ${{ matrix.brew }}
-            if: matrix.brew != '' # bash 3.2 ships with macOS and cannot run tests/completions.sh.
+            if: matrix.brew != ''
             run: brew untap aws/tap && brew install ${{ matrix.brew }}
       - name: Keep temporary files on the D drive
         if: runner.os == 'Windows'
@@ -55,27 +55,18 @@ jobs:
           prepare: pkg install -y ${{ matrix.pkg }}
           cache-after-prepare: true # Lets later runs skip the package downloads.
           debug-on-error: ${{ vars.DEBUG_ON_ERROR }} # Get a VNC link into a failed VM.
-      - run: run -s make:all
-        if: matrix.freebsd == ''
-        timeout-minutes: 10
+      # The test target already builds the development binary and man generator.
       - run: run -s make:test
         if: matrix.freebsd == ''
         timeout-minutes: 10
-        # make, not run: runner/run can't see targets created by $(eval)
-      - name: Build the ${{ matrix.target }} release binary
-        timeout-minutes: 10
-        run: ${{ matrix.gnumake || 'make' }} dist-${{ matrix.target }}
-      - name: Test the ${{ matrix.target }} release binary
+      # make, not run: runner/run can't see targets created by $(eval).
+      # check-dist also builds the artifact, so invoke make only once.
+      - name: Build and test the ${{ matrix.target }} release binary
         timeout-minutes: 10
         run: ${{ matrix.gnumake || 'make' }} check-dist-${{ matrix.target }}
       - uses: kjanat/actions-shells@c76f860357b0960cb5643c5165725935f4d2b241 # v0.3.0
         if: &windows runner.os == 'Windows'
-      - name: Build the ${{ matrix.target }} release binary with cl
-        if: *windows
-        timeout-minutes: 10
-        shell: actions-shell msvc {0}
-        run: make dist-${{ matrix.target }} WINDOWS_TOOLCHAIN=cl
-      - name: Test the ${{ matrix.target }} release binary built with cl
+      - name: Build and test the ${{ matrix.target }} release binary with cl
         if: *windows
         timeout-minutes: 10
         shell: actions-shell msvc {0}
