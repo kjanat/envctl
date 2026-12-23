@@ -2,7 +2,11 @@
 // @ts-check
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
+import { constants } from "node:os";
+import process from "node:process";
 import { fileURLToPath } from "node:url";
+
+const signals = /** @type {const} */ (["SIGINT", "SIGTERM", "SIGHUP", "SIGQUIT"]);
 
 /** @param {string} platform @param {string} arch */
 function binaryName(platform, arch) {
@@ -20,20 +24,27 @@ function launch() {
 		return;
 	}
 
-	const args = process.argv.slice(2);
-	if (process.platform !== "win32" && typeof process.execve === "function") {
-		process.execve(binary, [binary, ...args]);
-		return;
+	const child = spawn(binary, process.argv.slice(2), { stdio: "inherit" });
+	/** @param {NodeJS.Signals} signal */
+	const forward = (signal) => child.kill(signal);
+	if (process.platform !== "win32") {
+		for (const signal of signals) process.on(signal, forward);
 	}
-
-	// Windows has no execve.
-	const child = spawn(binary, args, { stdio: "inherit" });
+	let failed = false;
 	child.on("error", (error) => {
+		failed = true;
 		console.error(`envctl: ${error.message}`);
 		process.exitCode = 1;
 	});
-	child.on("close", (code) => {
-		process.exitCode = code ?? 1;
+	child.on("close", (code, signal) => {
+		for (const forwarded of signals) process.removeListener(forwarded, forward);
+		if (failed) return;
+		if (signal && process.platform !== "win32") {
+			process.exitCode = 128 + constants.signals[signal];
+			if (signal !== "SIGUSR1" && signal !== "SIGPIPE") process.kill(process.pid, signal);
+		} else {
+			process.exitCode = code ?? 1;
+		}
 	});
 }
 

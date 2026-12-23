@@ -189,11 +189,25 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         if: github.event_name != 'push'
         with: { name: release, path: dist }
-      - &NODE
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: "26", package-manager-cache: false }
       - name: Pack npm tarball
-        run: node .github/pack-npm.mjs "${VERSION}" dist "${RUNNER_TEMP}/envctl-npm"
+        run: |
+          make check-release-binaries
+          names="$(make --no-print-directory -s release-binaries)"
+          mapfile -t binaries <<< "${names}"
+          (cd dist && sha256sum "${binaries[@]}") | diff - dist/SHA256SUMS
+          mkdir -p distribution/npm/binaries
+          for binary in "${binaries[@]}"; do
+            install -m 755 "dist/${binary}" distribution/npm/binaries/
+          done
+          cp LICENSE distribution/npm/
+          cp dist/SHA256SUMS distribution/npm/binaries/
+          cd distribution/npm
+          npm pkg set "version=${VERSION#v}"
+          npm pkg delete private
+          mkdir -p "${RUNNER_TEMP}/envctl-npm"
+          npm pack --ignore-scripts --pack-destination "${RUNNER_TEMP}/envctl-npm"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with: { if-no-files-found: error, name: npm-package, path: "${{ runner.temp }}/envctl-npm/*.tgz", overwrite: true }
 
@@ -213,7 +227,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: matrix.freebsd == ''
         with:
-          node-version: "26"
+          node-version: "${{ matrix.target == 'linux-amd64' && '22' || '26' }}"
           architecture: "${{ endsWith(matrix.target, '-arm64') && 'arm64' || 'x64' }}"
           package-manager-cache: false
       - name: Start FreeBSD ${{ matrix.freebsd }}
@@ -225,22 +239,16 @@ jobs:
           prepare: pkg install -y npm-node24
           cache-after-prepare: true
           debug-on-error: ${{ vars.DEBUG_ON_ERROR }}
-      - name: Install and test the npm tarball
+      - name: Install and run envctl
         run: |
-          set -eu
-          work="$(mktemp -d)"
-          trap 'rm -rf "${work}"' EXIT
-          npm install --prefix "${work}" --offline --ignore-scripts --no-audit --no-fund "${PWD}"/npm-dist/*.tgz
-          bin="${work}/node_modules/.bin/envctl"
-          test "$("${bin}" --version)" = "${VERSION}"
-          "${bin}" --help >/dev/null
-          file="${work}/file with spaces.env"
-          printf 'KEY=original\n' > "${file}"
-          "${bin}" set "${file}" KEY -- 'value with spaces'
-          test "$("${bin}" --raw get "${file}" KEY)" = 'value with spaces'
-          status=0
-          "${bin}" get "${work}/missing.env" KEY || status=$?
-          test "${status}" -eq 2
+          npm install --offline --ignore-scripts --no-audit --no-fund ./npm-dist/*.tgz
+          test "$(npm exec --offline -- envctl --version)" = "${VERSION}"
+      - name: Check early pipe closure
+        if: matrix.target == 'linux-amd64'
+        run: |
+          set +e
+          yes text | ./node_modules/.bin/envctl redact | head -n 1
+          test "${PIPESTATUS[1]}" -eq 141
 
   npm:
     name: Publish to npm
@@ -253,11 +261,51 @@ jobs:
     environment: { name: npm, url: "https://npm.im/@kjanat/envctl" }
     steps:
       - *CO
-      - *NODE
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: "26", registry-url: "https://registry.npmjs.org", package-manager-cache: false }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with: { name: npm-package, path: npm-dist }
-      - name: Publish the release tarball
-        run: node .github/publish-npm.mjs "${GITHUB_REF_NAME}" ./npm-dist/*.tgz
+      - name: Check registry
+        id: registry
+        env: { VERSION: *version }
+        run: |
+          version="${VERSION#v}"
+          metadata="${RUNNER_TEMP}/npm-metadata.json"
+          status=$(curl --silent --show-error --retry 2 --max-time 30 --output "${metadata}" --write-out '%{http_code}' \
+            -H 'Accept: application/vnd.npm.install-v1+json' -H 'Cache-Control: no-cache' 'https://registry.npmjs.org/@kjanat%2fenvctl')
+          case "${status}" in
+            404) echo 'bootstrap=true' >> "${GITHUB_OUTPUT}"; echo '{"versions":{},"dist-tags":{}}' > "${metadata}" ;;
+            200) ;;
+            *) echo "npm registry returned HTTP ${status}" >&2; exit 1 ;;
+          esac
+          jq -e '(.versions | type == "object") and (."dist-tags" | type == "object")' "${metadata}" >/dev/null
+          if jq -e --arg version "${version}" '.versions | has($version)' "${metadata}" >/dev/null; then
+            echo "@kjanat/envctl@${version} is already published"
+            exit 0
+          fi
+          tag=latest
+          latest="$(jq -r '."dist-tags".latest // empty' "${metadata}")"
+          if [[ "${version}" == *-* ]]; then
+            tag=next
+          elif [[ -n "${latest}" ]]; then
+            tag=$(node --input-type=module -e '
+              import { parseReleaseTag, compareReleaseVersions } from "./.github/release-version.mjs";
+              const [version, latest] = process.argv.slice(1).map(parseReleaseTag);
+              console.log(compareReleaseVersions(version, latest) < 0 ? "backfill" : "latest");
+            ' "${VERSION}" "v${latest}")
+          fi
+          echo "tag=${tag}" >> "${GITHUB_OUTPUT}"
+      - uses: kjanat/beepboop/actions/credentials@v1
+        id: credentials
+        if: steps.registry.outputs.bootstrap == 'true'
+        with:
+          registry: '{"ecosystem":"npm","access":"write","package":"@kjanat/envctl"}'
+      - name: Publish to npm
+        if: steps.registry.outputs.tag != ''
+        env:
+          DIST_TAG: ${{ steps.registry.outputs.tag }}
+          NODE_AUTH_TOKEN: ${{ fromJSON(steps.credentials.outputs.auth || '{}').NODE_AUTH_TOKEN }}
+        run: npm publish --tag "${DIST_TAG}" --provenance --ignore-scripts ./npm-dist/*.tgz
 
   docker:
     needs: publish

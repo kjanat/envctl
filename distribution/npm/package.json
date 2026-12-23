@@ -9,7 +9,7 @@
 		"type": "git",
 		"url": "git+https://github.com/kjanat/envctl.git"
 	},
-	"engines": { "node": "^22.15.0 || >=23.11.0" },
+	"engines": { "node": ">=22" },
 	"bin": { "envctl": "envctl.mjs" },
 	"files": ["envctl.mjs", "binaries/"],
 	"publishConfig": { "access": "public", "registry": "https://registry.npmjs.org/" }

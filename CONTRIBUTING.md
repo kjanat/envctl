@@ -212,27 +212,21 @@ digest that includes the base's fixes.
 
 ### npm releases
 
-The release workflow packs the same seven checked binaries into the
-`npm-package` Actions artifact. Tag pushes publish that tarball to npm via
-[trusted publishing](https://docs.npmjs.com/trusted-publishers/). Stable tags
-go to `latest` unless a newer version is already there, in which case they go
-to `backfill`. Prereleases go to `next`. Dry runs only pack the tarball. Tags
-with SemVer build metadata (such as `v1.2.3+build.5`) skip npm but still release
-to GitHub and the container registries.
-
-To publish the first version from an existing GitHub release, use Node 24
-and download the binaries and checksums into an empty directory:
+Before the first release, grant the release workflow access to an existing
+npm credential in Beepboop (no token needs to be copied into GitHub):
 
 ```sh
-gh release download v0.9.1 --repo kjanat/envctl --dir npm-assets \
-  --pattern 'envctl-*' --pattern SHA256SUMS
-node .github/pack-npm.mjs v0.9.1 npm-assets npm-dist
-npm publish ./npm-dist/kjanat-envctl-0.9.1.tgz --access public
+beepboop credentials grant kjanat/envctl --registry npm --package '@kjanat/envctl' \
+  --access write --workflow release.yml --ref 'refs/tags/v*' --environment npm
 ```
 
-For later releases, add a GitHub Actions trusted publisher to
-`@kjanat/envctl` on npm: owner `kjanat`, repository `envctl`, workflow
-`release.yml`, environment `npm`. Grant `npm publish`. No GitHub secret is needed.
+After the first successful publication, configure trusted publishing with
+npm 11.15 or newer:
+
+```sh
+npm trust github @kjanat/envctl --repo kjanat/envctl --file release.yml --env npm --allow-publish
+npm trust list @kjanat/envctl
+```
 
 [`kprint.toml`]: kprint.toml
 [`tests/run.sh`]: tests/run.sh
