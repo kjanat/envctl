@@ -220,6 +220,19 @@ beepboop credentials grant kjanat/envctl --registry npm --package '@kjanat/envct
   --access write --workflow release.yml --ref 'refs/tags/v*' --environment npm
 ```
 
+To publish an existing release (including `v0.9.1`) without changing its tag,
+use the npm-only workflow on `master`. If this is the first publication,
+grant Beepboop access for that ref instead of the tag ref:
+
+```sh
+beepboop credentials grant kjanat/envctl --registry npm --package '@kjanat/envctl' \
+  --access write --workflow release.yml --ref refs/heads/master --environment npm
+gh workflow run release.yml --repo kjanat/envctl --ref master -f version=v0.9.1 -f publish_npm=true
+```
+
+This downloads and checks the published binaries, then tests and publishes the
+npm tarball, without rebuilding or modifying the GitHub release.
+
 After the first successful publication, configure trusted publishing with
 npm 11.15 or newer:
 

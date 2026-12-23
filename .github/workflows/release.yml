@@ -1,17 +1,22 @@
 name: release
-run-name: ${{ github.event_name == 'push' && 'Release' || 'Dry run' }} ${{ inputs.version || (github.event_name == 'pull_request' && format('v0.0.0-pr.{0}',
+run-name: ${{ case(github.event_name == 'push', 'Release', inputs.publish_npm, 'Publish npm', 'Dry run') }} ${{ inputs.version || (github.event_name == 'pull_request' && format('v0.0.0-pr.{0}',
   github.event.number)) || github.ref_name }}
 on:
   push: { tags: ["v*.*.*"] }
   # A dry run of the whole release: it builds, checks, and packages everything,
   # pushes the image to a registry inside the job, and publishes, signs, and
   # attests nothing. Pull requests that change the release run one too.
+  # The explicit npm-only dispatch instead publishes an existing release to npm.
   workflow_dispatch:
     inputs:
       version:
         description: Version, e.g. v0.9.0
         type: string
         required: true
+      publish_npm:
+        description: Publish an existing GitHub release to npm (master only)
+        type: boolean
+        default: false
   pull_request:
     branches: [master]
     paths:
@@ -32,6 +37,7 @@ concurrency:
 defaults: { run: { shell: bash } }
 jobs:
   build:
+    if: ${{ !inputs.publish_npm }}
     name: ${{ matrix.target }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
@@ -173,24 +179,39 @@ jobs:
 
   npm-pack:
     name: Pack npm package
-    # npm versions cannot keep build metadata; native releases can.
-    if: ${{ !contains(inputs.version || github.ref_name, '+') }}
+    # An npm-only dispatch skips the native build and GitHub release jobs.
+    # Normal releases with SemVer build metadata cannot be published to npm.
+    if: ${{ !cancelled() && (inputs.publish_npm || (needs.publish.result == 'success' && !contains(inputs.version || github.ref_name, '+'))) }}
     needs: publish
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env: { VERSION: *version }
     steps:
       - *CO
-      # Real releases always use the published bytes, even after a full rerun.
-      - name: Download published release assets
-        if: github.event_name == 'push'
-        env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}" }
-        run: gh release download "${VERSION}" --dir dist --pattern 'envctl-*' --pattern SHA256SUMS
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        if: github.event_name != 'push'
-        with: { name: release, path: dist }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: "26", package-manager-cache: false }
+      - name: Validate npm-only dispatch
+        if: inputs.publish_npm
+        run: |
+          if [[ "${GITHUB_REPOSITORY}" != kjanat/envctl || "${GITHUB_REF}" != refs/heads/master ]]; then
+            echo 'npm-only publication must run from kjanat/envctl master' >&2
+            exit 1
+          fi
+          node .github/release-version.mjs "${VERSION}" >/dev/null
+          if [[ "${VERSION}" == *+* ]]; then
+            echo 'npm does not support SemVer build metadata' >&2
+            exit 1
+          fi
+      # Real releases always use the published bytes, even after a full rerun.
+      - name: Download published release assets
+        if: github.event_name == 'push' || inputs.publish_npm
+        env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}" }
+        run: |
+          test "$(gh release view "${VERSION}" --json isDraft --jq .isDraft)" = false
+          gh release download "${VERSION}" --dir dist --pattern 'envctl-*' --pattern SHA256SUMS
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: github.event_name != 'push' && !inputs.publish_npm
+        with: { name: release, path: dist }
       - name: Pack npm tarball
         run: |
           make check-release-binaries
@@ -252,7 +273,7 @@ jobs:
 
   npm:
     name: Publish to npm
-    if: github.event_name == 'push' && github.repository == 'kjanat/envctl'
+    if: github.repository == 'kjanat/envctl' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish_npm && github.ref == 'refs/heads/master'))
     needs: npm-test
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -304,8 +325,22 @@ jobs:
         if: steps.registry.outputs.tag != ''
         env:
           DIST_TAG: ${{ steps.registry.outputs.tag }}
+          VERSION: *version
           NODE_AUTH_TOKEN: ${{ fromJSON(steps.credentials.outputs.auth || '{}').NODE_AUTH_TOKEN }}
-        run: npm publish --tag "${DIST_TAG}" --provenance --ignore-scripts ./npm-dist/*.tgz
+        run: |
+          if npm publish --tag "${DIST_TAG}" --provenance --ignore-scripts ./npm-dist/*.tgz; then
+            exit 0
+          else
+            status=$?
+          fi
+          # A concurrent publisher may have published this exact version.
+          version="${VERSION#v}"
+          if published="$(npm view "@kjanat/envctl@${version}" version --json --prefer-online --fetch-retries=1)" &&
+            jq -e --arg version "${version}" '. == $version' <<< "${published}" >/dev/null; then
+            echo "@kjanat/envctl@${version} is already published"
+            exit 0
+          fi
+          exit "${status}"
 
   docker:
     needs: publish
