@@ -186,6 +186,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env: { VERSION: *version }
+    outputs: { integrity: "${{ steps.pack.outputs.integrity }}" }
     steps:
       - *CO
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -213,6 +214,7 @@ jobs:
         if: github.event_name != 'push' && !inputs.publish_npm
         with: { name: release, path: dist }
       - name: Pack npm tarball
+        id: pack
         run: |
           make check-release-binaries
           names="$(make --no-print-directory -s release-binaries)"
@@ -228,7 +230,8 @@ jobs:
           npm pkg set "version=${VERSION#v}"
           npm pkg delete private
           mkdir -p "${RUNNER_TEMP}/envctl-npm"
-          npm pack --ignore-scripts --pack-destination "${RUNNER_TEMP}/envctl-npm"
+          npm pack --json --ignore-scripts --pack-destination "${RUNNER_TEMP}/envctl-npm" |
+            jq -er '.[0].integrity | select(type == "string" and startswith("sha512-")) | "integrity=\(.)"' | tee -a "${GITHUB_OUTPUT}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with: { if-no-files-found: error, name: npm-package, path: "${{ runner.temp }}/envctl-npm/*.tgz", overwrite: true }
 
@@ -274,7 +277,7 @@ jobs:
   npm:
     name: Publish to npm
     if: github.repository == 'kjanat/envctl' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish_npm && github.ref == 'refs/heads/master'))
-    needs: npm-test
+    needs: [npm-pack, npm-test]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     concurrency: { group: npm-publish, queue: max }
@@ -300,47 +303,70 @@ jobs:
             *) echo "npm registry returned HTTP ${status}" >&2; exit 1 ;;
           esac
           jq -e '(.versions | type == "object") and (."dist-tags" | type == "object")' "${metadata}" >/dev/null
-          if jq -e --arg version "${version}" '.versions | has($version)' "${metadata}" >/dev/null; then
-            echo "@kjanat/envctl@${version} is already published"
-            exit 0
-          fi
+          published="$(jq -r --arg version "${version}" '.versions | has($version)' "${metadata}")"
           tag=latest
-          latest="$(jq -r '."dist-tags".latest // empty' "${metadata}")"
-          if [[ "${version}" == *-* ]]; then
-            tag=next
-          elif [[ -n "${latest}" ]]; then
+          if [[ "${version}" == *-* ]]; then tag=next; fi
+          current="$(jq -r --arg tag "${tag}" '."dist-tags"[$tag] // empty' "${metadata}")"
+          # A new backport must not move either installation channel backwards.
+          # Existing versions are checked against their channel, not republished.
+          if [[ "${published}" == false && -n "${current}" ]]; then
             tag=$(node --input-type=module -e '
               import { parseReleaseTag, compareReleaseVersions } from "./.github/release-version.mjs";
-              const [version, latest] = process.argv.slice(1).map(parseReleaseTag);
-              console.log(compareReleaseVersions(version, latest) < 0 ? "backfill" : "latest");
-            ' "${VERSION}" "v${latest}")
+              const [version, current] = process.argv.slice(1, 3).map(parseReleaseTag);
+              console.log(compareReleaseVersions(version, current) < 0 ? "backfill" : process.argv[3]);
+            ' "${VERSION}" "v${current}" "${tag}")
           fi
+          echo "published=${published}" >> "${GITHUB_OUTPUT}"
           echo "tag=${tag}" >> "${GITHUB_OUTPUT}"
       - uses: kjanat/beepboop/actions/credentials@v1
         id: credentials
         if: steps.registry.outputs.bootstrap == 'true'
         with:
           registry: '{"ecosystem":"npm","access":"write","package":"@kjanat/envctl"}'
-      - name: Publish to npm
-        if: steps.registry.outputs.tag != ''
+      - name: Publish and verify npm package
         env:
           DIST_TAG: ${{ steps.registry.outputs.tag }}
+          PUBLISHED: ${{ steps.registry.outputs.published }}
+          INTEGRITY: ${{ needs.npm-pack.outputs.integrity }}
           VERSION: *version
           NODE_AUTH_TOKEN: ${{ fromJSON(steps.credentials.outputs.auth || '{}').NODE_AUTH_TOKEN }}
         run: |
-          if npm publish --tag "${DIST_TAG}" --provenance --ignore-scripts ./npm-dist/*.tgz; then
-            exit 0
-          else
-            status=$?
-          fi
-          # A concurrent publisher may have published this exact version.
+          status=0
+          fail() {
+            echo "$*" >&2
+            exit "$((status == 0 ? 1 : status))"
+          }
           version="${VERSION#v}"
-          if published="$(npm view "@kjanat/envctl@${version}" version --json --prefer-online --fetch-retries=1)" &&
-            jq -e --arg version "${version}" '. == $version' <<< "${published}" >/dev/null; then
-            echo "@kjanat/envctl@${version} is already published"
+          package="@kjanat/envctl@${version}"
+          set -- ./npm-dist/*.tgz
+          [[ $# == 1 && -f "$1" ]] || fail 'Expected exactly one npm tarball'
+          actual="sha512-$(openssl dgst -sha512 -binary "$1" | openssl base64 -A)"
+          [[ "${actual}" == "${INTEGRITY}" ]] || fail 'Downloaded tarball does not match the packed artifact'
+          if [[ "${PUBLISHED}" == false ]]; then
+            npm publish --tag "${DIST_TAG}" --provenance --ignore-scripts "$1" || status=$?
+          fi
+          # Verify the exact bytes and the channel after a publish or concurrent publish,
+          # as well as when the version already existed before this run.
+          metadata="$(NODE_AUTH_TOKEN='' npm view "${package}" dist.integrity dist-tags --json --prefer-online --fetch-retries=1)" ||
+            fail "Could not verify ${package} on npm"
+          registered="$(jq -er '."dist.integrity" | strings' <<< "${metadata}")" || fail "Missing registry integrity for ${package}"
+          if [[ "${registered}" != "${INTEGRITY}" ]]; then
+            fail "Immutable ${package} has integrity ${registered}, expected ${INTEGRITY}; publish a new release version"
+          fi
+          current="$(jq -r --arg tag "${DIST_TAG}" '."dist-tags"[$tag] // empty' <<< "${metadata}")"
+          if [[ "${current}" == "${version}" ]]; then
+            echo "Verified ${package} (${DIST_TAG})"
             exit 0
           fi
-          exit "${status}"
+          if [[ -n "${current}" ]] && node --input-type=module -e '
+            import { parseReleaseTag, compareReleaseVersions } from "./.github/release-version.mjs";
+            const [version, current] = process.argv.slice(1).map(parseReleaseTag);
+            process.exitCode = version && current && compareReleaseVersions(current, version) > 0 ? 0 : 1;
+          ' "${VERSION}" "v${current}"; then
+            echo "Verified ${package}; ${DIST_TAG} has advanced to ${current}"
+            exit 0
+          fi
+          fail "Verified ${package}, but ${DIST_TAG} points to ${current:-nothing}. Not overriding a possible rollback; if promotion is intended, run: npm dist-tag add ${package} ${DIST_TAG}"
 
   docker:
     needs: publish

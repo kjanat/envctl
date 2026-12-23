@@ -233,6 +233,13 @@ gh workflow run release.yml --repo kjanat/envctl --ref master -f version=v0.9.1 
 This downloads and checks the published binaries, then tests and publishes the
 npm tarball, without rebuilding or modifying the GitHub release.
 
+Stable releases use `latest`, prereleases use `next`, and older versions use
+`backfill` rather than moving either channel backwards. Publication and retries
+verify the tarball's npm registry integrity. A different
+immutable tarball needs a new release version. A channel that points at a newer
+version is left alone; an older or missing dist-tag fails with the explicit
+promotion command rather than undoing a possible intentional rollback.
+
 After the first successful publication, configure trusted publishing with
 npm 11.15 or newer:
 
