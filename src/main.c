@@ -439,7 +439,8 @@ int main(int argc, char **argv) {
 		return rc;
 	}
 
-	Lines L = read_file(file);
+	int edit_handle = 0;
+	Lines L = cmd->id != CMD_GET ? read_edit_file(file, &edit_handle) : read_file(file);
 	size_t kl = strlen(key);
 
 	if (cmd->id == CMD_GET) {
@@ -463,7 +464,7 @@ int main(int argc, char **argv) {
 		if (!emit_diff(stdout, &L, &out, file, redact))
 			fprintf(stderr, "%s: no changes\n", PROG);
 	} else {
-		commit_file(file, &out);
+		commit_file(file, edit_handle, &out);
 	}
 	lines_free_borrowing(&out, &L);
 	lines_free(&L);

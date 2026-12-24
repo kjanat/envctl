@@ -33,6 +33,28 @@ Override with `ENVCTL_INSTALL_DIR` and `ENVCTL_VERSION`, set
 `ENVCTL_FROM_SOURCE=1` to always build, or `ENVCTL_ATTEST=1` to also verify the
 binary's build provenance with `gh`.
 
+### WebAssembly (Node.js)
+
+Build with [wasi-sdk] and Node 24 or newer. The optional mise environment
+installs the same SDK used by CI:
+
+```sh
+mise --env wasm install github:WebAssembly/wasi-sdk
+make test-wasm WASI_SDK="$(mise --env wasm where github:WebAssembly/wasi-sdk)"
+# From a directory containing an existing .env:
+node /path/to/envctl/distribution/wasi/envctl.mjs set DEBUG 1
+```
+
+If you already installed the SDK, pass its directory as `WASI_SDK` instead.
+
+The C CLI edits the text; the Node host reads and replaces the file. The
+wrapper limits writes to the working directory. It preserves POSIX mode and
+ownership, or uses Windows PowerShell to replace the file without dropping
+its Windows access rules. This is a separate target, not part of the native
+release matrix.
+
+[wasi-sdk]: https://github.com/WebAssembly/wasi-sdk
+
 ### Release binaries
 
 [GitHub Releases] carries `linux-{amd64,arm64}`, `darwin-{amd64,arm64}`,

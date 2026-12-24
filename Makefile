@@ -117,10 +117,31 @@ shell_quote = '$(subst ','"'"',$1)'
 NPROCS := $(shell getconf _NPROCESSORS_ONLN 2>/dev/null || getconf NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.logicalcpu 2>/dev/null || nproc 2>/dev/null || echo 2)
 MAKEFLAGS += -j$(NPROCS)
 
-.PHONY: all clean install fmt format test man FORCE
+WASI_SDK ?=
+WASI_CC ?= $(if $(WASI_SDK),"$(call slash,$(WASI_SDK))/bin/clang$(EXE)",clang)
+WASI_SYSROOT ?=
+WASM_CFLAGS ?= -O2 -Wall -Wextra -Werror -Wpedantic -Wshadow -std=c11 -Isrc
+WASM_BIN := distribution/wasi/envctl.wasm
+WASM_BUILD_STAMP := obj/wasi/.build-configuration
+
+.PHONY: all clean install fmt format test man wasm test-wasm FORCE
 .PHONY: release-binaries check-release-binaries checksums sbom
 
 all: $(BIN)
+
+wasm: $(WASM_BIN)
+
+$(WASM_BUILD_STAMP): FORCE
+	@mkdir -p "$(@D)"
+	@printf '%s\n' $(call shell_quote,$(WASI_CC)) $(call shell_quote,$(WASI_SYSROOT)) $(call shell_quote,$(WASM_CFLAGS)) > "$@.tmp"
+	@if cmp -s "$@.tmp" "$@"; then rm -f "$@.tmp"; else mv -f "$@.tmp" "$@"; fi
+
+$(WASM_BIN): $(SRCS) $(wildcard src/*.h) $(STAMP) $(WASM_BUILD_STAMP) Makefile
+	$(WASI_CC) --target=wasm32-wasip1 $(if $(WASI_SYSROOT),--sysroot="$(WASI_SYSROOT)") $(WASM_CFLAGS) \
+		-DENVCTL_VERSION='"$(VERSION)"' -DENVCTL_HOST_EDIT -Wl,--strip-all $(SRCS) -o $@
+
+test-wasm: wasm
+	node --test tests/wasi-host.test.mjs tests/wasi-cli.mjs
 
 # Every build, development or release, uses this one recipe: each source compiles
 # into obj/<name>/, so builds with different compilers never share objects, and
@@ -246,7 +267,7 @@ fmt format:
 	npx -y @kjanat/fmt
 
 clean:
-	rm -f "envctl" "envctl.exe"
+	rm -f "envctl" "envctl.exe" "$(WASM_BIN)"
 	rm -rf "obj"
 	rm -f "gen/man" "gen/man.exe" "$(MAN1).gen" "$(STAMP)" "$(STAMP).tmp"
 	rm -rf "$(call slash,$(DIST))"

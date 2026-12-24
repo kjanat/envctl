@@ -80,6 +80,52 @@ void emit(FILE *out, const Lines *L) {
 	}
 }
 
+#ifdef ENVCTL_HOST_EDIT
+
+#define HOST_IMPORT(name) __attribute__((import_module("envctl:edit"), import_name(name)))
+HOST_IMPORT("open") int host_edit_open(const char *path, size_t len, size_t *size);
+HOST_IMPORT("read") int host_edit_read(int handle, char *bytes, size_t len);
+HOST_IMPORT("replace") int host_edit_replace(int handle, const char *bytes, size_t len);
+
+Lines read_edit_file(const char *file, int *handle) {
+	size_t size = 0;
+	*handle = host_edit_open(file, strlen(file), &size);
+	if (*handle <= 0)
+		die("host could not open file for editing: %s", file);
+	char *bytes = xmalloc(size ? size : 1);
+	if (host_edit_read(*handle, bytes, size) != 0)
+		die("host could not read edit snapshot: %s", file);
+	FILE *input = fmemopen(bytes, size, "rb");
+	if (!input)
+		die("cannot read edit snapshot: %s", file);
+	Lines result = read_lines(input, file);
+	fclose(input);
+	free(bytes);
+	return result;
+}
+
+void commit_file(const char *file, int handle, Lines *out) {
+	char *bytes = NULL;
+	size_t size = 0;
+	FILE *stream = open_memstream(&bytes, &size);
+	if (!stream)
+		die("cannot allocate edit output: %s", file);
+	emit(stream, out);
+	int failed = ferror(stream);
+	if (fclose(stream) != 0 || failed)
+		die("cannot serialize edit output: %s", file);
+	if (host_edit_replace(handle, bytes, size) != 0)
+		die("host did not replace file: %s", file);
+	free(bytes);
+}
+
+#else
+
+Lines read_edit_file(const char *file, int *handle) {
+	*handle = 0;
+	return read_file(file);
+}
+
 static char *dir_of(const char *path) {
 	const char *slash = NULL;
 
@@ -105,7 +151,8 @@ static char *dir_of(const char *path) {
 	return d;
 }
 
-void commit_file(const char *file, Lines *out) {
+void commit_file(const char *file, int handle, Lines *out) {
+	(void)handle;
 	char *dir = dir_of(file);
 
 #ifdef _WIN32
@@ -167,3 +214,5 @@ void commit_file(const char *file, Lines *out) {
 
 	free(dir);
 }
+
+#endif
