@@ -14,6 +14,16 @@ runs:
       with: { node-version: "26", registry-url: "https://registry.npmjs.org", package-manager-cache: false }
     - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
       with: { name: npm-package, path: npm-dist }
+    - name: Check tarball integrity
+      id: tarball
+      shell: bash
+      env: { INTEGRITY: "${{ inputs.integrity }}" }
+      run: |
+        set -- ./npm-dist/*.tgz
+        [[ $# == 1 && -f "$1" ]] || { echo 'Expected exactly one npm tarball' >&2; exit 1; }
+        actual="sha512-$(openssl dgst -sha512 -binary "$1" | openssl base64 -A)"
+        [[ "${actual}" == "${INTEGRITY}" ]] || { echo 'Tarball integrity mismatch' >&2; exit 1; }
+        echo "path=$1" >> "${GITHUB_OUTPUT}"
     - name: Check registry
       id: registry
       env: { VERSION: "${{ inputs.version }}" }
@@ -49,48 +59,36 @@ runs:
       if: steps.registry.outputs.bootstrap == 'true'
       with:
         registry: '{"ecosystem":"npm","access":"write","package":"@kjanat/envctl"}'
-    - name: Publish and verify npm package
+    - name: Publish npm package
+      if: steps.registry.outputs.published == 'false'
+      shell: bash
       env:
         DIST_TAG: ${{ steps.registry.outputs.tag }}
-        PUBLISHED: ${{ steps.registry.outputs.published }}
-        INTEGRITY: ${{ inputs.integrity }}
-        VERSION: ${{ inputs.version }}
+        TARBALL: ${{ steps.tarball.outputs.path }}
         NODE_AUTH_TOKEN: ${{ fromJSON(steps.credentials.outputs.auth || '{}').NODE_AUTH_TOKEN }}
+      run: npm publish --tag "${DIST_TAG}" --provenance --ignore-scripts "${TARBALL}"
+    - name: Verify registry integrity and dist-tag
       shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+        DIST_TAG: ${{ steps.registry.outputs.tag }}
+        INTEGRITY: ${{ inputs.integrity }}
+        NODE_AUTH_TOKEN: ""
       run: |
-        status=0
-        fail() {
-          echo "$*" >&2
-          exit "$((status == 0 ? 1 : status))"
-        }
-        version="${VERSION#v}"
-        package="@kjanat/envctl@${version}"
-        set -- ./npm-dist/*.tgz
-        [[ $# == 1 && -f "$1" ]] || fail 'Expected exactly one npm tarball'
-        actual="sha512-$(openssl dgst -sha512 -binary "$1" | openssl base64 -A)"
-        [[ "${actual}" == "${INTEGRITY}" ]] || fail 'Downloaded tarball does not match the packed artifact'
-        if [[ "${PUBLISHED}" == false ]]; then
-          npm publish --tag "${DIST_TAG}" --provenance --ignore-scripts "$1" || status=$?
-        fi
-        # Verify the exact bytes and the channel after a publish or concurrent publish,
-        # as well as when the version already existed before this run.
-        metadata="$(NODE_AUTH_TOKEN='' npm view "${package}" dist.integrity dist-tags --json --prefer-online --fetch-retries=1)" ||
-          fail "Could not verify ${package} on npm"
-        registered="$(jq -er '."dist.integrity" | strings' <<< "${metadata}")" || fail "Missing registry integrity for ${package}"
-        if [[ "${registered}" != "${INTEGRITY}" ]]; then
-          fail "Immutable ${package} has integrity ${registered}, expected ${INTEGRITY}; publish a new release version"
-        fi
-        current="$(jq -r --arg tag "${DIST_TAG}" '."dist-tags"[$tag] // empty' <<< "${metadata}")"
-        if [[ "${current}" == "${version}" ]]; then
-          echo "Verified ${package} (${DIST_TAG})"
-          exit 0
-        fi
-        if [[ -n "${current}" ]] && node --input-type=module -e '
+        package="@kjanat/envctl@${VERSION#v}"
+        metadata="$(npm view "${package}" dist.integrity dist-tags --json --prefer-online --fetch-retries=1)"
+        current="$(jq -er --arg integrity "${INTEGRITY}" --arg tag "${DIST_TAG}" '
+          if ."dist.integrity" != $integrity then
+            error("Published tarball differs; publish a new release version")
+          else ."dist-tags"[$tag] // ""
+          end
+        ' <<< "${metadata}")"
+        node --input-type=module -e '
           import { parseReleaseTag, compareReleaseVersions } from "./.github/release-version.mjs";
-          const [version, current] = process.argv.slice(1).map(parseReleaseTag);
-          process.exitCode = version && current && compareReleaseVersions(current, version) > 0 ? 0 : 1;
-        ' "${VERSION}" "v${current}"; then
-          echo "Verified ${package}; ${DIST_TAG} has advanced to ${current}"
-          exit 0
-        fi
-        fail "Verified ${package}, but ${DIST_TAG} points to ${current:-nothing}. Not overriding a possible rollback; if promotion is intended, run: npm dist-tag add ${package} ${DIST_TAG}"
+          const [current, version] = process.argv.slice(1).map(parseReleaseTag);
+          process.exitCode = current && version && compareReleaseVersions(current, version) >= 0 ? 0 : 1;
+        ' "v${current}" "${VERSION}" || {
+          echo "${DIST_TAG} points to ${current:-nothing}; promote explicitly with npm dist-tag add ${package} ${DIST_TAG}" >&2
+          exit 1
+        }
+        echo "Verified ${package} (${DIST_TAG}=${current})"

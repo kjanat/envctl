@@ -242,6 +242,8 @@ verify the tarball's npm registry integrity. A different
 immutable tarball needs a new release version. A channel that points at a newer
 version is left alone; an older or missing dist-tag fails with the explicit
 promotion command rather than undoing a possible intentional rollback.
+If publishing fails, rerun the workflow to verify any version that was
+published in the meantime.
 
 After the first successful publication, configure trusted publishing with
 npm 11.15 or newer:
