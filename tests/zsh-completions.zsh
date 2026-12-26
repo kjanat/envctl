@@ -6,17 +6,15 @@ script=$1
 work=$2
 zmodload zsh/zpty
 
-zpty -b completion zsh -f -i
-trap 'zpty -d completion 2>/dev/null || true' EXIT
-trap 'exit 1' INT TERM
-
-# Source a file rather than typing the setup: the ready marker must not appear
-# in the echoed setup command before compinit and the generated script finish.
-cat > "${work}/zsh.init" <<'INIT'
+# Initialize in the child's own startup file, before it enters the editor.
+# Typing a source command into a new PTY races terminal initialization; it
+# also makes long macOS temporary paths scroll across the startup transcript.
+cat > "${work}/.zshrc" <<'INIT'
 RPROMPT=
 bindkey -e
 autoload -Uz compinit
-compinit -u -D && source "$1" || exit 1
+compinit -u -D || { print -u2 'compinit failed'; exit 1; }
+source "$ENVCTL_COMPLETION_SCRIPT" || { print -u2 'sourcing completions failed'; exit 1; }
 _probe_end() {
 	zle -R
 	# Clear the displayed list as well as the buffer: ZLE otherwise redraws
@@ -33,13 +31,16 @@ zle -N _probe_end
 bindkey $'\033[99~' _probe_end
 PS1='ENVCTL_READY> '
 INIT
-zpty -w completion "source ${(q)work}/zsh.init ${(q)script}"
+# -d disables global startup files; ZDOTDIR isolates user startup files.
+zpty -b completion env ZDOTDIR="$work" ENVCTL_COMPLETION_SCRIPT="$script" zsh -d -i
+trap 'zpty -d completion 2>/dev/null || true' EXIT
+trap 'exit 1' INT TERM
 
 # Wait for an explicit protocol marker, not a heuristic period of silence.
 # Keep the partial transcript on timeout; a failed driver must fail the suite.
 read_frame() {
 	local marker=$1 chunk
-	local -i deadline=$((SECONDS + 15))
+	local -i deadline=$((SECONDS + ${2:-15}))
 	REPLY=
 	while ((SECONDS < deadline)); do
 		if zpty -r -t completion chunk; then
@@ -54,7 +55,9 @@ read_frame() {
 	return 1
 }
 
-if ! read_frame 'ENVCTL_READY> '; then
+# compinit scans the shell's completion directories once; allow slower runners
+# more time to initialize without extending the timeout for every probe.
+if ! read_frame 'ENVCTL_READY> ' 60; then
 	print -r -- "$REPLY" > "${work}/zsh.raw"
 	exit 1
 fi

@@ -1,0 +1,94 @@
+name: Publish npm package
+description: Publish the tested tarball using npm trusted publishing or Beepboop bootstrap credentials.
+inputs:
+  version:
+    description: v-prefixed release version
+    required: true
+  integrity:
+    description: Expected tarball SHA-512 integrity from the build
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with: { node-version: "26", registry-url: "https://registry.npmjs.org", package-manager-cache: false }
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+      with: { name: npm-package, path: npm-dist }
+    - name: Check tarball integrity
+      id: tarball
+      shell: bash
+      env: { INTEGRITY: "${{ inputs.integrity }}" }
+      run: |
+        set -- ./npm-dist/*.tgz
+        [[ $# == 1 && -f "$1" ]] || { echo 'Expected exactly one npm tarball' >&2; exit 1; }
+        actual="sha512-$(openssl dgst -sha512 -binary "$1" | openssl base64 -A)"
+        [[ "${actual}" == "${INTEGRITY}" ]] || { echo 'Tarball integrity mismatch' >&2; exit 1; }
+        echo "path=$1" >> "${GITHUB_OUTPUT}"
+    - name: Check registry
+      id: registry
+      env: { VERSION: "${{ inputs.version }}" }
+      shell: bash
+      run: |
+        version="${VERSION#v}"
+        metadata="${RUNNER_TEMP}/npm-metadata.json"
+        status=$(curl --silent --show-error --retry 2 --max-time 30 --output "${metadata}" --write-out '%{http_code}' \
+          -H 'Accept: application/vnd.npm.install-v1+json' -H 'Cache-Control: no-cache' 'https://registry.npmjs.org/@kjanat%2fenvctl')
+        case "${status}" in
+          404) echo 'bootstrap=true' >> "${GITHUB_OUTPUT}"; echo '{"versions":{},"dist-tags":{}}' > "${metadata}" ;;
+          200) ;;
+          *) echo "npm registry returned HTTP ${status}" >&2; exit 1 ;;
+        esac
+        jq -e '(.versions | type == "object") and (."dist-tags" | type == "object")' "${metadata}" >/dev/null
+        published="$(jq -r --arg version "${version}" '.versions | has($version)' "${metadata}")"
+        tag=latest
+        if [[ "${version}" == *-* ]]; then tag=next; fi
+        current="$(jq -r --arg tag "${tag}" '."dist-tags"[$tag] // empty' "${metadata}")"
+        # A new backport must not move either installation channel backwards.
+        # Existing versions are checked against their channel, not republished.
+        if [[ "${published}" == false && -n "${current}" ]]; then
+          tag=$(node --input-type=module -e '
+            import { parseReleaseTag, compareReleaseVersions } from "./.github/release-version.mjs";
+            const [version, current] = process.argv.slice(1, 3).map(parseReleaseTag);
+            console.log(compareReleaseVersions(version, current) < 0 ? "backfill" : process.argv[3]);
+          ' "${VERSION}" "v${current}" "${tag}")
+        fi
+        echo "published=${published}" >> "${GITHUB_OUTPUT}"
+        echo "tag=${tag}" >> "${GITHUB_OUTPUT}"
+    - uses: kjanat/beepboop/actions/credentials@v1
+      id: credentials
+      if: steps.registry.outputs.bootstrap == 'true'
+      with:
+        registry: '{"ecosystem":"npm","access":"write","package":"@kjanat/envctl"}'
+    - name: Publish npm package
+      if: steps.registry.outputs.published == 'false'
+      shell: bash
+      env:
+        DIST_TAG: ${{ steps.registry.outputs.tag }}
+        TARBALL: ${{ steps.tarball.outputs.path }}
+        NODE_AUTH_TOKEN: ${{ fromJSON(steps.credentials.outputs.auth || '{}').NODE_AUTH_TOKEN }}
+      run: npm publish --tag "${DIST_TAG}" --provenance --ignore-scripts "${TARBALL}"
+    - name: Verify registry integrity and dist-tag
+      shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+        DIST_TAG: ${{ steps.registry.outputs.tag }}
+        INTEGRITY: ${{ inputs.integrity }}
+        NODE_AUTH_TOKEN: ""
+      run: |
+        package="@kjanat/envctl@${VERSION#v}"
+        metadata="$(npm view "${package}" dist.integrity dist-tags --json --prefer-online --fetch-retries=1)"
+        current="$(jq -er --arg integrity "${INTEGRITY}" --arg tag "${DIST_TAG}" '
+          if ."dist.integrity" != $integrity then
+            error("Published tarball differs; publish a new release version")
+          else ."dist-tags"[$tag] // ""
+          end
+        ' <<< "${metadata}")"
+        node --input-type=module -e '
+          import { parseReleaseTag, compareReleaseVersions } from "./.github/release-version.mjs";
+          const [current, version] = process.argv.slice(1).map(parseReleaseTag);
+          process.exitCode = current && version && compareReleaseVersions(current, version) >= 0 ? 0 : 1;
+        ' "v${current}" "${VERSION}" || {
+          echo "${DIST_TAG} points to ${current:-nothing}; promote explicitly with npm dist-tag add ${package} ${DIST_TAG}" >&2
+          exit 1
+        }
+        echo "Verified ${package} (${DIST_TAG}=${current})"

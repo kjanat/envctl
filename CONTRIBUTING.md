@@ -210,6 +210,49 @@ existing release's image, run `docker.yml` with its tag and `publish` ticked. A
 rebuild uses the current distroless base, so the version tag moves to a new
 digest that includes the base's fixes.
 
+### npm releases
+
+Before the first release, grant the release workflow access to an existing
+npm credential in Beepboop (no token needs to be copied into GitHub):
+
+```sh
+beepboop credentials grant kjanat/envctl --registry npm --package '@kjanat/envctl' \
+  --access write --workflow release.yml --ref 'refs/tags/v*' --environment npm
+```
+
+To publish an existing release (including `v0.9.1`) without changing its tag,
+use the npm-only workflow on `master`. If this is the first publication,
+grant Beepboop access for that ref instead of the tag ref:
+
+```sh
+beepboop credentials grant kjanat/envctl --registry npm --package '@kjanat/envctl' \
+  --access write --workflow release.yml --ref refs/heads/master --environment npm
+gh workflow run release.yml --repo kjanat/envctl --ref master -f version=v0.9.1 -f publish_npm=true
+```
+
+This downloads and checks the published binaries, then tests and publishes the
+npm tarball, without rebuilding or modifying the GitHub release. The release
+workflow uses the [build](distribution/npm/actions/build), [check](distribution/npm/actions/check),
+and [publish](distribution/npm/actions/publish) composite actions for the npm
+distribution.
+
+Stable releases use `latest`, prereleases use `next`, and older versions use
+`backfill` rather than moving either channel backwards. Publication and retries
+verify the tarball's npm registry integrity. A different
+immutable tarball needs a new release version. A channel that points at a newer
+version is left alone; an older or missing dist-tag fails with the explicit
+promotion command rather than undoing a possible intentional rollback.
+If publishing fails, rerun the workflow to verify any version that was
+published in the meantime.
+
+After the first successful publication, configure trusted publishing with
+npm 11.15 or newer:
+
+```sh
+npm trust github @kjanat/envctl --repo kjanat/envctl --file release.yml --env npm --allow-publish
+npm trust list @kjanat/envctl
+```
+
 [`kprint.toml`]: kprint.toml
 [`tests/run.sh`]: tests/run.sh
 [`tests/completions.sh`]: tests/completions.sh
