@@ -1,0 +1,63 @@
+name: Check npm package
+description: Install and execute the exact npm tarball on the native target.
+inputs:
+  version:
+    description: Expected v-prefixed version
+    required: true
+  integrity:
+    description: Expected tarball SHA-512 integrity
+    required: true
+  target:
+    description: Native release target
+    required: true
+  freebsd:
+    description: FreeBSD VM release, empty for native runners
+    default: ""
+  debug-on-error:
+    description: Enable FreeBSD VM debugging on failure
+    default: ""
+runs:
+  using: composite
+  steps:
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+      with: { name: npm-package, path: npm-dist }
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      if: inputs.freebsd == ''
+      with:
+        node-version: "${{ inputs.target == 'linux-amd64' && '22' || '26' }}"
+        architecture: "${{ endsWith(inputs.target, '-arm64') && 'arm64' || 'x64' }}"
+        package-manager-cache: false
+    - name: Start FreeBSD ${{ inputs.freebsd }}
+      if: inputs.freebsd != ''
+      env: { VERSION: "${{ inputs.version }}", INTEGRITY: "${{ inputs.integrity }}" }
+      uses: vmactions/freebsd-vm@ce0e1b31d546d0c27ad43c9ec18f10bca2487915 # v1.6.1
+      with:
+        release: ${{ inputs.freebsd }}
+        envs: VERSION INTEGRITY
+        prepare: pkg install -y npm-node24
+        cache-after-prepare: true
+        debug-on-error: ${{ inputs.debug-on-error }}
+    - name: Install and run envctl
+      shell: ${{ inputs.freebsd != '' && 'freebsd {0}' || 'bash' }}
+      env: { VERSION: "${{ inputs.version }}", INTEGRITY: "${{ inputs.integrity }}" }
+      run: |
+        set -eu
+        set -- ./npm-dist/*.tgz
+        if [ "$#" -ne 1 ] || [ ! -f "$1" ]; then
+          echo 'Expected exactly one npm tarball' >&2
+          exit 1
+        fi
+        actual="sha512-$(openssl dgst -sha512 -binary "$1" | openssl base64 -A)"
+        if [ "${actual}" != "${INTEGRITY}" ]; then
+          echo 'Downloaded tarball does not match the packed artifact' >&2
+          exit 1
+        fi
+        npm install --prefix npm-dist --offline --ignore-scripts --no-audit --no-fund "$1"
+        test "$(npm exec --prefix npm-dist --offline -- envctl --version)" = "${VERSION}"
+    - name: Check early pipe closure
+      if: inputs.target == 'linux-amd64'
+      shell: bash
+      run: |
+        set +e
+        yes text | ./npm-dist/node_modules/.bin/envctl redact | head -n 1
+        test "${PIPESTATUS[1]}" -eq 141

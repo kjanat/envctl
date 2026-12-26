@@ -1,0 +1,69 @@
+name: Build npm package
+description: Pack the checked native release binaries and upload the npm tarball.
+inputs:
+  version:
+    description: v-prefixed release version
+    required: true
+  published-release:
+    description: Download an existing published GitHub release instead of the release artifact
+    default: "false"
+  npm-only:
+    description: Validate an npm-only dispatch
+    default: "false"
+outputs:
+  integrity:
+    description: SHA-512 integrity of the uploaded npm tarball
+    value: ${{ steps.pack.outputs.integrity }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with: { node-version: "26", package-manager-cache: false }
+    - name: Validate npm-only dispatch
+      if: inputs.npm-only == 'true'
+      env: { VERSION: "${{ inputs.version }}" }
+      shell: bash
+      run: |
+        if [[ "${GITHUB_REPOSITORY}" != kjanat/envctl || "${GITHUB_REF}" != refs/heads/master ]]; then
+          echo 'npm-only publication must run from kjanat/envctl master' >&2
+          exit 1
+        fi
+        node .github/release-version.mjs "${VERSION}" >/dev/null
+        if [[ "${VERSION}" == *+* ]]; then
+          echo 'npm does not support SemVer build metadata' >&2
+          exit 1
+        fi
+    # Real releases always use the published bytes, even after a full rerun.
+    - name: Download published release assets
+      if: inputs.published-release == 'true'
+      env: { VERSION: "${{ inputs.version }}", GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}" }
+      shell: bash
+      run: |
+        test "$(gh release view "${VERSION}" --json isDraft --jq .isDraft)" = false
+        gh release download "${VERSION}" --dir dist --pattern 'envctl-*' --pattern SHA256SUMS
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+      if: inputs.published-release != 'true'
+      with: { name: release, path: dist }
+    - name: Pack npm tarball
+      id: pack
+      env: { VERSION: "${{ inputs.version }}" }
+      shell: bash
+      run: |
+        make check-release-binaries
+        names="$(make --no-print-directory -s release-binaries)"
+        mapfile -t binaries <<< "${names}"
+        (cd dist && sha256sum "${binaries[@]}") | diff - dist/SHA256SUMS
+        mkdir -p distribution/npm/binaries
+        for binary in "${binaries[@]}"; do
+          install -m 755 "dist/${binary}" distribution/npm/binaries/
+        done
+        cp LICENSE distribution/npm/
+        cp dist/SHA256SUMS distribution/npm/binaries/
+        cd distribution/npm
+        npm pkg set "version=${VERSION#v}"
+        npm pkg delete private
+        mkdir -p "${RUNNER_TEMP}/envctl-npm"
+        npm pack --json --ignore-scripts --pack-destination "${RUNNER_TEMP}/envctl-npm" |
+          jq -er '.[0].integrity | select(type == "string" and startswith("sha512-")) | "integrity=\(.)"' | tee -a "${GITHUB_OUTPUT}"
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      with: { if-no-files-found: error, name: npm-package, path: "${{ runner.temp }}/envctl-npm/*.tgz", overwrite: true }

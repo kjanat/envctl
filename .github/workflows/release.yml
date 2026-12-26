@@ -185,55 +185,15 @@ jobs:
     needs: publish
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    env: { VERSION: *version }
     outputs: { integrity: "${{ steps.pack.outputs.integrity }}" }
     steps:
       - *CO
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with: { node-version: "26", package-manager-cache: false }
-      - name: Validate npm-only dispatch
-        if: inputs.publish_npm
-        run: |
-          if [[ "${GITHUB_REPOSITORY}" != kjanat/envctl || "${GITHUB_REF}" != refs/heads/master ]]; then
-            echo 'npm-only publication must run from kjanat/envctl master' >&2
-            exit 1
-          fi
-          node .github/release-version.mjs "${VERSION}" >/dev/null
-          if [[ "${VERSION}" == *+* ]]; then
-            echo 'npm does not support SemVer build metadata' >&2
-            exit 1
-          fi
-      # Real releases always use the published bytes, even after a full rerun.
-      - name: Download published release assets
-        if: github.event_name == 'push' || inputs.publish_npm
-        env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}" }
-        run: |
-          test "$(gh release view "${VERSION}" --json isDraft --jq .isDraft)" = false
-          gh release download "${VERSION}" --dir dist --pattern 'envctl-*' --pattern SHA256SUMS
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        if: github.event_name != 'push' && !inputs.publish_npm
-        with: { name: release, path: dist }
-      - name: Pack npm tarball
+      - uses: $/distribution/npm/actions/build
         id: pack
-        run: |
-          make check-release-binaries
-          names="$(make --no-print-directory -s release-binaries)"
-          mapfile -t binaries <<< "${names}"
-          (cd dist && sha256sum "${binaries[@]}") | diff - dist/SHA256SUMS
-          mkdir -p distribution/npm/binaries
-          for binary in "${binaries[@]}"; do
-            install -m 755 "dist/${binary}" distribution/npm/binaries/
-          done
-          cp LICENSE distribution/npm/
-          cp dist/SHA256SUMS distribution/npm/binaries/
-          cd distribution/npm
-          npm pkg set "version=${VERSION#v}"
-          npm pkg delete private
-          mkdir -p "${RUNNER_TEMP}/envctl-npm"
-          npm pack --json --ignore-scripts --pack-destination "${RUNNER_TEMP}/envctl-npm" |
-            jq -er '.[0].integrity | select(type == "string" and startswith("sha512-")) | "integrity=\(.)"' | tee -a "${GITHUB_OUTPUT}"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with: { if-no-files-found: error, name: npm-package, path: "${{ runner.temp }}/envctl-npm/*.tgz", overwrite: true }
+        with:
+          version: *version
+          published-release: ${{ github.event_name == 'push' || inputs.publish_npm == true }}
+          npm-only: ${{ inputs.publish_npm == true }}
 
   npm-test:
     name: npm (${{ matrix.target }})
@@ -243,36 +203,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix: *targets
-    env: { VERSION: *version }
-    defaults: { run: { shell: "${{ matrix.freebsd != '' && 'freebsd {0}' || 'bash' }}" } }
     steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with: { name: npm-package, path: npm-dist }
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        if: matrix.freebsd == ''
+      - *CO
+      - uses: $/distribution/npm/actions/check
         with:
-          node-version: "${{ matrix.target == 'linux-amd64' && '22' || '26' }}"
-          architecture: "${{ endsWith(matrix.target, '-arm64') && 'arm64' || 'x64' }}"
-          package-manager-cache: false
-      - name: Start FreeBSD ${{ matrix.freebsd }}
-        if: matrix.freebsd != ''
-        uses: vmactions/freebsd-vm@ce0e1b31d546d0c27ad43c9ec18f10bca2487915 # v1.6.1
-        with:
-          release: ${{ matrix.freebsd }}
-          envs: VERSION
-          prepare: pkg install -y npm-node24
-          cache-after-prepare: true
+          version: *version
+          integrity: "${{ needs.npm-pack.outputs.integrity }}"
+          target: ${{ matrix.target }}
+          freebsd: ${{ matrix.freebsd }}
           debug-on-error: ${{ vars.DEBUG_ON_ERROR }}
-      - name: Install and run envctl
-        run: |
-          npm install --offline --ignore-scripts --no-audit --no-fund ./npm-dist/*.tgz
-          test "$(npm exec --offline -- envctl --version)" = "${VERSION}"
-      - name: Check early pipe closure
-        if: matrix.target == 'linux-amd64'
-        run: |
-          set +e
-          yes text | ./node_modules/.bin/envctl redact | head -n 1
-          test "${PIPESTATUS[1]}" -eq 141
 
   npm:
     name: Publish to npm
@@ -285,88 +224,8 @@ jobs:
     environment: { name: npm, url: "https://npm.im/@kjanat/envctl" }
     steps:
       - *CO
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with: { node-version: "26", registry-url: "https://registry.npmjs.org", package-manager-cache: false }
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with: { name: npm-package, path: npm-dist }
-      - name: Check registry
-        id: registry
-        env: { VERSION: *version }
-        run: |
-          version="${VERSION#v}"
-          metadata="${RUNNER_TEMP}/npm-metadata.json"
-          status=$(curl --silent --show-error --retry 2 --max-time 30 --output "${metadata}" --write-out '%{http_code}' \
-            -H 'Accept: application/vnd.npm.install-v1+json' -H 'Cache-Control: no-cache' 'https://registry.npmjs.org/@kjanat%2fenvctl')
-          case "${status}" in
-            404) echo 'bootstrap=true' >> "${GITHUB_OUTPUT}"; echo '{"versions":{},"dist-tags":{}}' > "${metadata}" ;;
-            200) ;;
-            *) echo "npm registry returned HTTP ${status}" >&2; exit 1 ;;
-          esac
-          jq -e '(.versions | type == "object") and (."dist-tags" | type == "object")' "${metadata}" >/dev/null
-          published="$(jq -r --arg version "${version}" '.versions | has($version)' "${metadata}")"
-          tag=latest
-          if [[ "${version}" == *-* ]]; then tag=next; fi
-          current="$(jq -r --arg tag "${tag}" '."dist-tags"[$tag] // empty' "${metadata}")"
-          # A new backport must not move either installation channel backwards.
-          # Existing versions are checked against their channel, not republished.
-          if [[ "${published}" == false && -n "${current}" ]]; then
-            tag=$(node --input-type=module -e '
-              import { parseReleaseTag, compareReleaseVersions } from "./.github/release-version.mjs";
-              const [version, current] = process.argv.slice(1, 3).map(parseReleaseTag);
-              console.log(compareReleaseVersions(version, current) < 0 ? "backfill" : process.argv[3]);
-            ' "${VERSION}" "v${current}" "${tag}")
-          fi
-          echo "published=${published}" >> "${GITHUB_OUTPUT}"
-          echo "tag=${tag}" >> "${GITHUB_OUTPUT}"
-      - uses: kjanat/beepboop/actions/credentials@v1
-        id: credentials
-        if: steps.registry.outputs.bootstrap == 'true'
-        with:
-          registry: '{"ecosystem":"npm","access":"write","package":"@kjanat/envctl"}'
-      - name: Publish and verify npm package
-        env:
-          DIST_TAG: ${{ steps.registry.outputs.tag }}
-          PUBLISHED: ${{ steps.registry.outputs.published }}
-          INTEGRITY: ${{ needs.npm-pack.outputs.integrity }}
-          VERSION: *version
-          NODE_AUTH_TOKEN: ${{ fromJSON(steps.credentials.outputs.auth || '{}').NODE_AUTH_TOKEN }}
-        run: |
-          status=0
-          fail() {
-            echo "$*" >&2
-            exit "$((status == 0 ? 1 : status))"
-          }
-          version="${VERSION#v}"
-          package="@kjanat/envctl@${version}"
-          set -- ./npm-dist/*.tgz
-          [[ $# == 1 && -f "$1" ]] || fail 'Expected exactly one npm tarball'
-          actual="sha512-$(openssl dgst -sha512 -binary "$1" | openssl base64 -A)"
-          [[ "${actual}" == "${INTEGRITY}" ]] || fail 'Downloaded tarball does not match the packed artifact'
-          if [[ "${PUBLISHED}" == false ]]; then
-            npm publish --tag "${DIST_TAG}" --provenance --ignore-scripts "$1" || status=$?
-          fi
-          # Verify the exact bytes and the channel after a publish or concurrent publish,
-          # as well as when the version already existed before this run.
-          metadata="$(NODE_AUTH_TOKEN='' npm view "${package}" dist.integrity dist-tags --json --prefer-online --fetch-retries=1)" ||
-            fail "Could not verify ${package} on npm"
-          registered="$(jq -er '."dist.integrity" | strings' <<< "${metadata}")" || fail "Missing registry integrity for ${package}"
-          if [[ "${registered}" != "${INTEGRITY}" ]]; then
-            fail "Immutable ${package} has integrity ${registered}, expected ${INTEGRITY}; publish a new release version"
-          fi
-          current="$(jq -r --arg tag "${DIST_TAG}" '."dist-tags"[$tag] // empty' <<< "${metadata}")"
-          if [[ "${current}" == "${version}" ]]; then
-            echo "Verified ${package} (${DIST_TAG})"
-            exit 0
-          fi
-          if [[ -n "${current}" ]] && node --input-type=module -e '
-            import { parseReleaseTag, compareReleaseVersions } from "./.github/release-version.mjs";
-            const [version, current] = process.argv.slice(1).map(parseReleaseTag);
-            process.exitCode = version && current && compareReleaseVersions(current, version) > 0 ? 0 : 1;
-          ' "${VERSION}" "v${current}"; then
-            echo "Verified ${package}; ${DIST_TAG} has advanced to ${current}"
-            exit 0
-          fi
-          fail "Verified ${package}, but ${DIST_TAG} points to ${current:-nothing}. Not overriding a possible rollback; if promotion is intended, run: npm dist-tag add ${package} ${DIST_TAG}"
+      - uses: $/distribution/npm/actions/publish
+        with: { version: *version, integrity: "${{ needs.npm-pack.outputs.integrity }}" }
 
   docker:
     needs: publish

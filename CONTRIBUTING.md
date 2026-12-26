@@ -231,7 +231,10 @@ gh workflow run release.yml --repo kjanat/envctl --ref master -f version=v0.9.1 
 ```
 
 This downloads and checks the published binaries, then tests and publishes the
-npm tarball, without rebuilding or modifying the GitHub release.
+npm tarball, without rebuilding or modifying the GitHub release. The release
+workflow uses the [build](distribution/npm/actions/build), [check](distribution/npm/actions/check),
+and [publish](distribution/npm/actions/publish) composite actions for the npm
+distribution.
 
 Stable releases use `latest`, prereleases use `next`, and older versions use
 `backfill` rather than moving either channel backwards. Publication and retries
