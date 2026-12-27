@@ -31,8 +31,8 @@ zle -N _probe_end
 bindkey $'\033[99~' _probe_end
 PS1='ENVCTL_READY> '
 INIT
-# -d disables global startup files; ZDOTDIR isolates user startup files.
-zpty -b completion env ZDOTDIR="$work" ENVCTL_COMPLETION_SCRIPT="$script" zsh -d -i
+# zpty reparses the command, so escape the values for the child shell too.
+zpty -b completion env ZDOTDIR="${(q)work}" ENVCTL_COMPLETION_SCRIPT="${(q)script}" zsh -d -i
 trap 'zpty -d completion 2>/dev/null || true' EXIT
 trap 'exit 1' INT TERM
 
