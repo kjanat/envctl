@@ -24,8 +24,8 @@ runs:
     - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       if: inputs.freebsd == ''
       with:
-        node-version: "${{ inputs.target == 'linux-amd64' && '22' || '26' }}"
-        architecture: "${{ endsWith(inputs.target, '-arm64') && 'arm64' || 'x64' }}"
+        node-version: "${{ case(inputs.target == 'linux-amd64', '22', '26') }}"
+        architecture: "${{ case(endsWith(inputs.target, '-arm64'), 'arm64', 'x64') }}"
         package-manager-cache: false
     - name: Start FreeBSD ${{ inputs.freebsd }}
       if: inputs.freebsd != ''
@@ -38,7 +38,7 @@ runs:
         cache-after-prepare: true
         debug-on-error: ${{ inputs.debug-on-error }}
     - name: Install and run envctl
-      shell: ${{ inputs.freebsd != '' && 'freebsd {0}' || 'bash' }}
+      shell: ${{ case(inputs.freebsd != '', 'freebsd {0}', 'bash') }}
       env: { VERSION: "${{ inputs.version }}", INTEGRITY: "${{ inputs.integrity }}" }
       run: |
         set -eu
