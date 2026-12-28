@@ -33,6 +33,12 @@ Override with `ENVCTL_INSTALL_DIR` and `ENVCTL_VERSION`, set
 `ENVCTL_FROM_SOURCE=1` to always build, or `ENVCTL_ATTEST=1` to also verify the
 binary's build provenance with `gh`.
 
+### npm
+
+`npm install -g @kjanat/envctl` installs the `envctl` command. Use
+`npx @kjanat/envctl --help` to try it without a global install. One tarball
+contains every release binary and selects the right one at runtime.
+
 ### Release binaries
 
 [GitHub Releases] carries `linux-{amd64,arm64}`, `darwin-{amd64,arm64}`,

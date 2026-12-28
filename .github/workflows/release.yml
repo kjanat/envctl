@@ -1,23 +1,29 @@
 name: release
-run-name: ${{ github.event_name == 'push' && 'Release' || 'Dry run' }} ${{ inputs.version || (github.event_name == 'pull_request' && format('v0.0.0-pr.{0}',
+run-name: ${{ case(github.event_name == 'push', 'Release', inputs.publish_npm == true, 'Publish npm', 'Dry run') }} ${{ inputs.version || (github.event_name == 'pull_request' && format('v0.0.0-pr.{0}',
   github.event.number)) || github.ref_name }}
 on:
   push: { tags: ["v*.*.*"] }
   # A dry run of the whole release: it builds, checks, and packages everything,
   # pushes the image to a registry inside the job, and publishes, signs, and
   # attests nothing. Pull requests that change the release run one too.
+  # The explicit npm-only dispatch instead publishes an existing release to npm.
   workflow_dispatch:
     inputs:
       version:
         description: Version, e.g. v0.9.0
         type: string
         required: true
+      publish_npm:
+        description: Publish an existing GitHub release to npm (master only)
+        type: boolean
+        default: false
   pull_request:
     branches: [master]
     paths:
       - Makefile
       - src/**
       - tests/**
+      - distribution/npm/**
       - .tool-versions
       - .github/*.mjs
       - .github/*.sh
@@ -31,13 +37,14 @@ concurrency:
 defaults: { run: { shell: bash } }
 jobs:
   build:
+    if: ${{ !inputs.publish_npm }}
     name: ${{ matrix.target }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     cancel-timeout-minutes: 1
     strategy:
       fail-fast: false # pretty-yaml-ignore
-      matrix:
+      matrix: &targets
         include:
           - { target: darwin-amd64,  runner: macos-26-intel                    }
           - { target: darwin-arm64,  runner: macos-26                          }
@@ -169,6 +176,56 @@ jobs:
               gh release create "${GITHUB_REF_NAME}" --verify-tag --title "${GITHUB_REF_NAME}" \
                 --notes-file "${RUNNER_TEMP}/notes.md" --generate-notes "${files[@]}" ;;
           esac
+
+  npm-pack:
+    name: Pack npm package
+    # An npm-only dispatch skips the native build and GitHub release jobs.
+    # Normal releases with SemVer build metadata cannot be published to npm.
+    if: ${{ !cancelled() && (inputs.publish_npm || (needs.publish.result == 'success' && !contains(inputs.version || github.ref_name, '+'))) }}
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs: { integrity: "${{ steps.pack.outputs.integrity }}" }
+    steps:
+      - *CO
+      - uses: $/distribution/npm/actions/build
+        id: pack
+        with:
+          version: *version
+          published-release: ${{ github.event_name == 'push' || inputs.publish_npm == true }}
+          npm-only: ${{ inputs.publish_npm == true }}
+
+  npm-test:
+    name: npm (${{ matrix.target }})
+    needs: npm-pack
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix: *targets
+    steps:
+      - *CO
+      - uses: $/distribution/npm/actions/check
+        with:
+          version: *version
+          integrity: "${{ needs.npm-pack.outputs.integrity }}"
+          target: ${{ matrix.target }}
+          freebsd: ${{ matrix.freebsd }}
+          debug-on-error: ${{ vars.DEBUG_ON_ERROR }}
+
+  npm:
+    name: Publish to npm
+    if: github.repository == 'kjanat/envctl' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish_npm && github.ref == 'refs/heads/master'))
+    needs: [npm-pack, npm-test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency: { group: npm-publish, queue: max }
+    permissions: { contents: read, id-token: write }
+    environment: { name: npm, url: "https://npm.im/@kjanat/envctl" }
+    steps:
+      - *CO
+      - uses: $/distribution/npm/actions/publish
+        with: { version: *version, integrity: "${{ needs.npm-pack.outputs.integrity }}" }
 
   docker:
     needs: publish

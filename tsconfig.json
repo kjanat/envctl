@@ -9,5 +9,5 @@
 		"types": ["node"],
 		"skipLibCheck": true
 	},
-	"include": ["*.mjs", ".github/*.mjs", "tests/*.mjs"]
+	"include": ["*.mjs", ".github/*.mjs", "tests/*.mjs", "distribution/npm/*.mjs"]
 }

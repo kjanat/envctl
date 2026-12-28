@@ -145,9 +145,13 @@ done
 # numbered result per probe. Bash and Fish can source the script just once.
 bash_offers() {
 	bash --norc --noprofile -c '
+		# Read the entire plan before completion functions spawn subprocesses.
+		# They must not inherit the input file or interfere with its offset.
+		mapfile -t probes || exit 1
+		exec </dev/null
 		source "$1" >/dev/null || exit 1
 		i=0
-		while IFS= read -r line; do
+		for line in "${probes[@]}"; do
 			((++i))
 			COMP_LINE=$line
 			COMP_POINT=${#COMP_LINE}
@@ -156,7 +160,7 @@ bash_offers() {
 			COMP_CWORD=$(( ${#COMP_WORDS[@]} - 1 ))
 			COMPREPLY=()
 			_envctl >/dev/null
-			printf "%s\n" ${COMPREPLY+"${COMPREPLY[@]}"} >"$2/bash.$i.raw"
+			printf "%s\n" ${COMPREPLY+"${COMPREPLY[@]}"} >"$2/bash.$i.raw" || exit 1
 		done
 	' _ "$1" "${work}"
 }
