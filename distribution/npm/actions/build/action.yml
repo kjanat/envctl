@@ -22,22 +22,22 @@ runs:
     - name: Validate npm-only dispatch
       if: inputs.npm-only == 'true'
       env: { VERSION: "${{ inputs.version }}" }
-      shell: bash
+      shell: node {0}
       run: |
-        if [[ "${GITHUB_REPOSITORY}" != kjanat/envctl || "${GITHUB_REF}" != refs/heads/master ]]; then
-          echo 'npm-only publication must run from kjanat/envctl master' >&2
-          exit 1
-        fi
-        node --input-type=module <<'JS'
-        import { parseReleaseTag } from "./.github/release-version.mjs";
+        import { pathToFileURL } from "node:url";
 
+        if (process.env.GITHUB_REPOSITORY !== "kjanat/envctl" || process.env.GITHUB_REF !== "refs/heads/master") {
+          console.error("npm-only publication must run from kjanat/envctl master");
+          process.exit(1);
+        }
+
+        const { parseReleaseTag } = await import(pathToFileURL(`${process.cwd()}/.github/release-version.mjs`).href);
         const tag = process.env.VERSION ?? "";
         const version = parseReleaseTag(tag);
         if (!version || version.build.length) {
           console.error(version ? "npm does not support SemVer build metadata" : `Invalid release tag: ${JSON.stringify(tag)}`);
           process.exitCode = 1;
         }
-        JS
     # Real releases always use the published bytes, even after a full rerun.
     - name: Download published release assets
       if: inputs.published-release == 'true'
