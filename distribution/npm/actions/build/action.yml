@@ -28,11 +28,16 @@ runs:
           echo 'npm-only publication must run from kjanat/envctl master' >&2
           exit 1
         fi
-        node .github/release-version.mjs "${VERSION}" >/dev/null
-        if [[ "${VERSION}" == *+* ]]; then
-          echo 'npm does not support SemVer build metadata' >&2
-          exit 1
-        fi
+        node --input-type=module <<'JS'
+        import { parseReleaseTag } from "./.github/release-version.mjs";
+
+        const tag = process.env.VERSION ?? "";
+        const version = parseReleaseTag(tag);
+        if (!version || version.build.length) {
+          console.error(version ? "npm does not support SemVer build metadata" : `Invalid release tag: ${JSON.stringify(tag)}`);
+          process.exitCode = 1;
+        }
+        JS
     # Real releases always use the published bytes, even after a full rerun.
     - name: Download published release assets
       if: inputs.published-release == 'true'
