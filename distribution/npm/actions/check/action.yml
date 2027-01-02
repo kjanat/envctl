@@ -30,7 +30,7 @@ runs:
     - name: Start FreeBSD ${{ inputs.freebsd }}
       if: inputs.freebsd != ''
       env: { VERSION: "${{ inputs.version }}", INTEGRITY: "${{ inputs.integrity }}" }
-      uses: vmactions/freebsd-vm@ce0e1b31d546d0c27ad43c9ec18f10bca2487915 # v1.6.1
+      uses: vmactions/freebsd-vm@c988f98e3e04e1964deb98d515dcecb3ab6bee60 # v1.6.3
       with:
         release: ${{ inputs.freebsd }}
         envs: VERSION INTEGRITY
